@@ -1,0 +1,30 @@
+id,role,task,start,due,deliverable,depends_on,status
+T01,R1,Confirm exact devices eligible access versions and available quota,2026-11-17,2026-11-18,Environment and resource manifest,,todo
+T02,R1+R3+R4,Freeze survivor position layout and result contracts,2026-11-17,2026-11-18,Versioned interface and tiny traces,T01,todo
+T03,All,Read closest methods and document concrete novelty delta,2026-11-17,2026-11-19,Related-work delta table,,todo
+T04,R1,Check individual accounts and TA resource-scaling interpretation; registration already recorded complete,2026-11-17,2026-11-19,Recorded account status and TA feedback,,todo
+T05,R2,Build tiny preallocated library payload and index baselines for pilot,2026-11-18,2026-11-19,Pilot movement baseline and accounting,T02,todo
+T06,R3,Pilot compact and masked attention on common backend,2026-11-18,2026-11-19,Compatibility and memory note,T02,todo
+T07,R4,Create tiny independent float64 CPU oracle and first trace for pilot,2026-11-18,2026-11-19,Pilot oracle; extend edge cases by Nov 22,T02,todo
+T08,R1+R3+R4,Run tiny correctness memory and runtime pilot,2026-11-19,2026-11-19,Gate decision and aggregate forecast,T05;T06;T07,todo
+T09,All,Create paper skeleton and assign component sections,2026-11-20,2026-11-20,English PPoPP skeleton,T03,todo
+T10,R2,Profile movement and add optimized variant only if justified,2026-11-20,2026-11-23,Kernel explanation and ablations,T05;T08,todo
+T11,R3,Complete mask planning append and target layout adapters,2026-11-20,2026-11-24,Equivalent compact masked replay,T06;T07,todo
+T12,R1,Implement shared runner resource ledger and paired timing,2026-11-20,2026-11-24,Runner and standard raw data,T02;T08,todo
+T13,R5,Implement small source model capacity rule and calibration protocol,2026-11-20,2026-11-24,Controller and fixed baselines,T02;T08,todo
+T14,R1+R4+R5,Freeze selected 48-cell maximum manifest and held-out split,2026-11-23,2026-11-24,Trace hashes and budget forecast,T11;T12;T13,todo
+T15,R1+R2,Measure 4090 source cells and focused profiles,2026-11-25,2026-11-26,Source data and component profiles,T14,todo
+T16,R3+R5,Run four target calibration configurations per supported target,2026-11-27,2026-11-28,3090 and laptop calibration records,T14;T15,todo
+T17,R1+R3+R4+R5,Validate held-out traces with measured controller overhead,2026-11-29,2026-11-29,Regret errors memory and uncertainty,T16,todo
+T18,All,Draft component methodology and results,2026-11-22,2026-12-02,Paper sections,T09,todo
+T19,R1,Version and freeze submission data,2026-11-30,2026-12-01,Frozen manifest and checksums,T17,todo
+T20,R5,Analyze cheap baselines capacity failures and calibration amortization,2026-11-30,2026-12-02,Analysis and honest limits,T17,todo
+T21,All,Complete figures and full draft,2026-12-01,2026-12-02,Submission draft,T18;T19;T20,todo
+T22,All,Internal review anonymity reproducibility and compile check,2026-12-03,2026-12-03,Reviewed submission files,T21,todo
+T23,All,Submit paper with owner assigned at gate target 18:00,2026-12-04,2026-12-04,Submission receipt,T22,todo
+T24,All,Review one assigned paper each,2026-12-05,2026-12-07,Individual reviews,T23,todo
+T25,All,Prepare rebuttal and separately version any justified extra checks,2026-12-08,2026-12-10,Rebuttal and evidence versions,T24,todo
+T26,All,Discussion and reviewer responses,2026-12-11,2026-12-12,Discussion record,T25,todo
+T27,All,Prepare poster PDF,2026-12-11,2026-12-15,Poster,T25,todo
+T28,All,Document component contributions build run and environment,2026-12-01,2026-12-17,Release documentation,T19,todo
+T29,All,Camera-ready paper and code release,2026-12-16,2026-12-18,Final paper and code,T27;T28,todo
