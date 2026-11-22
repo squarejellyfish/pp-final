@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+build/
+
+# Secrets & local env
+.env
+.env.*
+
+# Large binary data & profiler captures (keep only tiny fixtures if tracked)
+*.pt
+*.pth
+*.bin
+*.safetensors
+*.nsys-rep
+*.sqlite
+*.ncu-rep
+results_raw/
+traces_generated/
+
+# LaTeX build artifacts
+paper/*.aux
+paper/*.bbl
+paper/*.blg
+paper/*.fdb_latexmk
+paper/*.fls
+paper/*.log
+paper/*.out
+paper/*.synctex.gz
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
