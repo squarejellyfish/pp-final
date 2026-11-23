@@ -230,7 +230,7 @@ So the headline host-wall Δ(H) mostly reflects per-step planning and mask-maint
 (Masked plans over 4× more pages and rebuilds an O(N_orig) mask), not attention DRAM traffic. Two
 consequences: (i) at this scale F3 is masked by F4, since the GPU idles either way; (ii) E3 request
 sharding will scale poorly while host-bound, because per-rank host cost hardly depends on `B`.
-Decision needed (see the open questions in §7).
+Decision needed (see D2 in §7).
 
 **F5 — The spec 1.4 feasibility example depends on the gather implementation.**
 Isolated memory at `B=1, L=32k, r=0.5, H=64` (bf16) against the 0.194 GiB/layer budget:
@@ -248,15 +248,17 @@ Spec 1.4 calls Compact infeasible for this cell, which holds only with advanced-
 **F6 — Minor spec inconsistency.** Section 3.4 asks for partial-page residues `{1, 7, 15}`, while
 case 4 in Section 6.1 is `L_orig=37, L_kept=19` (residues 5 and 3). The self-check covers both.
 
-## 7. Open questions / next steps
+## 7. Pending decisions (open as of 2026-11-23, block E1) and next steps
 
-1. **Masked-arm headline variant** (F1/F3): boolean `custom_mask` (spec contract, but syncs every
-   step) vs `packed_nosync` (equivalent, async, depends on the F1 layout). Proposal: keep `bool` as
-   the primary arm per the frozen contract, run `packed_nosync` as a labeled ablation, and report F3.
-2. **Host-bound replay** (F4): accept and frame it as "attention-replay incl. per-step planning", or
-   add an amortization knob (one plan shared by N attention calls ≈ N layers per decode step),
-   CUDA graphs (`use_cuda_graph=True`), or kernel-only timing from nsys. This affects H1's
-   interpretation and E3; it needs an architecture-lead decision before E1.
-3. Impl-B to confirm or amend the npz layout in §4 and deliver `pilot_tiny_v1.npz` with `o_ref`.
+Each item lists the current code default, so runs made before a decision stay interpretable.
+
+| # | Decision | Owner | Current default in code | What changes once decided |
+| :--- | :--- | :--- | :--- | :--- |
+| D1 | **Masked-arm headline variant** (F1/F3): boolean `custom_mask` (frozen spec contract, syncs host and device every step) vs `packed_nosync` (equivalent output, async, relies on the F1 byte layout of 0.7.5.post1). | Architecture lead + Impl-A | `--mask-format bool`; `packed_nosync` is an opt-in ablation | Proposal: keep `bool` as primary, run `packed_nosync` as a labelled ablation, report F3. Only changes `bench_runner` defaults and E1 scripts. |
+| D2 | **Host-bound replay** (F4): `plan()` ≈ 300 µs per call dominates the per-step time. Options: (a) accept it and call the metric "attention replay incl. per-step planning"; (b) amortization knob, one plan shared by N attention calls (≈ N layers per decode step); (c) CUDA graphs (`use_cuda_graph=True`); (d) kernel-only timing from nsys. | Architecture lead | (a): `t_segment_host_wall_ms` includes planning; `t_attn_cuda_sum_ms` is reported separately | (b) adds a `--layers-per-plan` flag in `arm_base`/`bench_runner`; (c) needs fixed-shape plans per epoch; (d) uses `scripts/profile_nsys.sh`. Affects how H1 and E3 read and the P4 forecast (re-run `scripts/e0_forecast.py`). |
+| D3 | **Impl-B trace format**: confirm or amend the npz layout in §4 and deliver `fixtures/pilot_tiny_v1.npz` with `o_ref` (Gate P1). | Impl-B | `replay_trace.load_npz_trace` implements the §4 proposal; `scripts/export_impl_a_fixtures.py` writes a working example | If Impl-B's layout differs, only `load_npz_trace` changes. Then run `pytest tests/test_pilot_equivalence.py --fixture fixtures/pilot_tiny_v1.npz` to close P1. |
+
+Other next steps:
+
 4. Not yet run: `nsys`/`ncu` captures (not installed locally), real multi-GPU NCCL scaling (single
    GPU locally; only P=1 NCCL and shared-GPU gloo smoke tested), CSIE 3090 / 5070 Ti smoke.

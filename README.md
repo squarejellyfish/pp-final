@@ -20,7 +20,7 @@ We build a deterministic replay harness aligned to **`Qwen/Qwen3-8B`** (`H_q=32,
 
 ## Impl-A GPU Runtime (Status & Quickstart)
 
-Implemented: `attn_common`, `layout_compact`, `layout_masked`, `bench_runner` (paired latency, isolated-subprocess memory, `torchrun` scaling, STREAM, profiling), `result_export`; see [`docs/impl-a-runtime.md`](docs/impl-a-runtime.md) for the design, timing boundaries, the proposed Impl-B trace npz layout, and pilot findings F1–F6 (including a FlashInfer 0.7.5.post1 `packed_custom_mask` bug and a host-device sync inside `plan(custom_mask=...)`).
+Implemented: `attn_common`, `layout_compact`, `layout_masked`, `bench_runner` (paired latency, isolated-subprocess memory, `torchrun` scaling, STREAM, profiling), `result_export`; see [`docs/impl-a-runtime.md`](docs/impl-a-runtime.md) for the design, timing boundaries, the proposed Impl-B trace npz layout, and pilot findings F1–F6, pending decisions D1–D3 (including a FlashInfer 0.7.5.post1 `packed_custom_mask` bug and a host-device sync inside `plan(custom_mask=...)`).
 
 ```bash
 bash scripts/setup_env.sh && source scripts/env.sh       # pinned torch 2.11.0+cu128 / flashinfer 0.7.5.post1
