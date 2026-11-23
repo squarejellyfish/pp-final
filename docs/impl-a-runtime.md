@@ -213,6 +213,19 @@ op adds launch overhead. Pilot at `B=4, L=32k, r=0.25` (bf16, H=64, medians of 6
 | masked (bool) | 3.04 ms | 1.71 ms | 0.77 ms | 0.35 ms |
 | masked (packed_nosync) | 3.09 ms | 1.17 ms | 0.78 ms | 0.90 ms |
 
+(Those three rows predate metadata memoization.) The full E0 corners (`scripts/run_e0.sh`, bf16,
+scattered r=0.25, adaptive R; medians at H=64):
+
+| corner | compact / step | masked / step |
+| :--- | ---: | ---: |
+| B=1, L=8k (R=30) | 1.29 ms | 2.59 ms |
+| B=4, L=64k (R=10) | 1.29 ms | 2.89 ms |
+
+Compact's per-step cost is **identical** at 8k×1 and 64k×4 (an 8× difference in kept KV bytes), so the
+step time does not depend on the KV size at all. Gates on this host: P3 headroom 91.7 % (worst NVML
+process peak 1.95 GiB); P4 core forecast 3.70 GPU-h ≤ 6.75 (E3/E4 are placeholder estimates; the
+forecast prices host-bound runs, so it will change if F4 changes the protocol).
+
 So the headline host-wall Δ(H) mostly reflects per-step planning and mask-maintenance overhead
 (Masked plans over 4× more pages and rebuilds an O(N_orig) mask), not attention DRAM traffic. Two
 consequences: (i) at this scale F3 is masked by F4, since the GPU idles either way; (ii) E3 request

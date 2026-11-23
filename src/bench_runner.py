@@ -178,7 +178,10 @@ def default_budget_gib(device, nominal_vram_gib: Optional[float]) -> float:
     vram = nominal_vram_gib
     if vram is None:
         vram = round(torch.cuda.get_device_properties(device).total_memory / 2**30)
-    return C.qwen3_8b_per_layer_kv_budget_gib(float(vram))
+    try:
+        return C.qwen3_8b_per_layer_kv_budget_gib(float(vram))
+    except C.ContractError as exc:  # e.g. 12 GiB laptop: no room for 15.26 GiB of Qwen3-8B weights
+        raise SystemExit(f"{exc}. Pass an explicit --M-budget-gib for this device.")
 
 
 def err_stats(out: np.ndarray, ref: np.ndarray, dtype: str) -> Tuple[float, float]:
