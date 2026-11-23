@@ -42,6 +42,12 @@ Mask formats
     Packed bytes of each request relocated to byte offset ``bit_indptr[b]``,
     matching what the 0.7.5.post1 kernel actually reads.  Numerically equivalent
     to ``bool`` but needs ~1 byte per slot (no memory saving); ablation only.
+``packed_nosync``
+    Same compat layout, but packed directly from the ``[B, cap]`` visibility rows
+    with plain torch bit ops whose sizes are host-known.  This avoids the
+    host-device synchronization that ``segment_packbits`` (and therefore
+    ``plan(custom_mask=bool)``) performs on every step (Finding F3), so host
+    planning overlaps GPU attention exactly as in the Compact arm.
 """
 
 from __future__ import annotations
@@ -53,7 +59,7 @@ import torch
 
 from arm_base import Epoch, ReplayArm
 
-MASK_FORMATS = ("bool", "packed_native", "packed_compat")
+MASK_FORMATS = ("bool", "packed_native", "packed_compat", "packed_nosync")
 
 try:
     from flashinfer import segment_packbits
@@ -91,6 +97,8 @@ class MaskedArm(ReplayArm):
             e: torch.from_numpy(L + trace.events[e].after_step).to(self.device) for e in self.events
         }
         self.last_mask: Optional[torch.Tensor] = None
+        self._bit_shifts = torch.arange(8, dtype=torch.uint8, device=self.device)
+        self._vis: Optional[torch.Tensor] = None
         # Host-side sorted logical positions of the current survivors (exact query-time visibility
         # for the empty guard: visible = #alive with logical_pos <= q_pos, spec Section 3.4).
         ip = trace.seq_indptr()
@@ -154,7 +162,12 @@ class MaskedArm(ReplayArm):
             self.last_mask = None
             return
         with self.timer.gpu("mask_build" if init else "mask_upd", s):
-            mask = self._flat_mask(s, active)
+            if self.mask_format == "packed_nosync":
+                # No flat boolean mask needed: rows of `vis` are packed directly (below).
+                self._vis = self.alive & (self.slot_logpos <= self.q_logpos[s][:, None])
+                mask = self._flat_mask(s, active) if self.validate else None
+            else:
+                mask = self._flat_mask(s, active)
         if self.validate:
             lens = self.kv_len[active]
             seg = np.concatenate([[0], np.cumsum(lens)])
@@ -164,6 +177,11 @@ class MaskedArm(ReplayArm):
         self.last_mask = mask
         if self.mask_format == "bool":
             self._plan(s, init, custom_mask=mask)
+            return
+        if self.mask_format == "packed_nosync":
+            with self.timer.gpu("mask_pack" if init else "mask_upd", s):
+                packed = self._pack_rows_nosync(self._vis, active)
+            self._plan(s, init, packed_custom_mask=packed)
             return
         with self.timer.gpu("mask_pack" if init else "mask_upd", s):
             packed = self._pack(mask, self.kv_len[active])
@@ -182,6 +200,24 @@ class MaskedArm(ReplayArm):
         buf = torch.zeros(int(bit_ip[-1]) + 8, dtype=torch.uint8, device=self.device)
         for i in range(len(lens)):
             buf[int(bit_ip[i]) : int(bit_ip[i]) + int(nbytes[i])] = packed[int(byte_off[i]) : int(byte_off[i + 1])]
+        return buf
+
+    def _pack_rows_nosync(self, vis: torch.Tensor, active: np.ndarray) -> torch.Tensor:
+        """Sync-free little-endian packing of `vis [B, cap]` rows into the layout 0.7.5.post1 reads.
+
+        Request b's ``ceil(kv_len_b / 8)`` bytes are placed at byte offset ``bit_indptr[b]``
+        (Finding F1).  All sizes are host-known, so unlike ``segment_packbits`` (which calls
+        ``.item()``) nothing here waits for the device (Finding F3).  Bits beyond ``kv_len_b``
+        are never read by the kernel.
+        """
+        B, cap = vis.shape
+        rows = (vis.view(B, cap // 8, 8).to(torch.uint8) << self._bit_shifts).sum(-1, dtype=torch.int32).to(torch.uint8)
+        lens = self.kv_len[active]
+        bit_ip = np.concatenate([[0], np.cumsum(lens)])
+        nbytes = (lens + 7) // 8
+        buf = torch.zeros(int(bit_ip[-1]) + 8, dtype=torch.uint8, device=self.device)
+        for i, b in enumerate(active):
+            buf[int(bit_ip[i]) : int(bit_ip[i]) + int(nbytes[i])] = rows[int(b), : int(nbytes[i])]
         return buf
 
     # -------------------------------------------------------------- inspection

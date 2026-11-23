@@ -199,3 +199,45 @@ POSITIVE_CASES = {
     "append_crossing_page_h8": append_crossing_page_h8,
     "repeated_eviction_2rounds_divergent_coords": repeated_eviction_2rounds_divergent_coords,
 }
+
+
+# ------------------------------------------------------------------- export
+def _expected_last_page_len(tr: ReplayTrace, arm: str) -> np.ndarray:
+    """Per-arm expected last_page_len after max_steps, from trace semantics only (no arm code)."""
+    H = tr.max_steps
+    last = tr.events[-1]
+    kv = []
+    for b in range(tr.B):
+        if arm == "masked":
+            kv.append(tr.L_orig[b] + H)
+        else:
+            kv.append(len(last.survivor_token_ids[b]) + (H - last.after_step))
+    kv = np.asarray(kv, dtype=np.int64)
+    npg = (kv + P - 1) // P
+    return np.where(kv > 0, kv - (npg - 1) * P, 0).astype(np.int64)
+
+
+def export_selfcheck_npz(path, dtypes=("float16", "bfloat16")) -> List[str]:
+    """Write all positive cases in the proposed pilot npz layout (with fp64 o_ref goldens).
+
+    These goldens come from Impl-A's semantic reference (tests/reference_fp64.py), NOT the
+    independent Impl-B oracle -- the file is a format example and a loader round-trip check.
+    """
+    from reference_fp64 import reference_outputs
+    from replay_trace import save_npz_trace
+
+    keyed: Dict[str, np.ndarray] = {}
+    cases = []
+    for name, fn in POSITIVE_CASES.items():
+        for dt in dtypes:
+            prefix = f"{name}__{dt}/"
+            tr = fn(dtype=dt)
+            tr.o_ref = reference_outputs(tr, tr.max_steps)
+            extra = {f"expected_last_page_len_{arm}": _expected_last_page_len(tr, arm) for arm in ("compact", "masked")}
+            if name == "nonzero_qk_rope_gqa_rescaled":
+                extra["fault_cases"] = np.array(["rope", "gqa_strided"])
+            keyed.update(save_npz_trace(tr, None, prefix=prefix, extra=extra))
+            cases.append(prefix)
+    keyed["cases"] = np.array(cases)
+    np.savez(path, **keyed)
+    return cases

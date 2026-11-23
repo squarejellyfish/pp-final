@@ -220,12 +220,35 @@ def test_auto_gather_falls_back_to_scatter_for_permuted_dst(device):
         CompactArm(tr, _attn(tr, device), tr.max_steps, gather_mode="index_select", dst_page_order="permuted")
 
 
+@pytest.mark.parametrize("fmt", ["packed_compat", "packed_nosync"])
 @pytest.mark.parametrize("dtype", DTYPES)
-def test_packed_compat_matches_bool(dtype, device):
-    tr = F.unequal_batch_non_mult8_ragged_dst(dtype=dtype, device=device)
+@pytest.mark.parametrize("case", list(F.POSITIVE_CASES))
+def test_packed_formats_match_bool(case, dtype, fmt, device):
+    tr = F.POSITIVE_CASES[case](dtype=dtype, device=device)
     _, ob, _ = run_arm("masked", tr, device, mask_format="bool")
-    _, op, _ = run_arm("masked", tr, device, mask_format="packed_compat")
+    _, op, _ = run_arm("masked", tr, device, mask_format=fmt)
     np.testing.assert_array_equal(op, ob)
+
+
+def test_packed_nosync_plan_does_not_block_host(device):
+    """Finding F3: plan(custom_mask=bool) waits for queued GPU work; packed_nosync must not."""
+    import time
+
+    tr = F.unequal_batch_non_mult8_ragged_dst(device=device)
+    big = torch.randn(4096, 4096, device=device)
+    timings = {}
+    for fmt in ("bool", "packed_nosync"):
+        arm = MaskedArm(tr, _attn(tr, device), tr.max_steps, mask_format=fmt)
+        arm.apply_event(0, 0)
+        arm.refresh(0, init=True)  # warm
+        torch.cuda.synchronize(device)
+        for _ in range(20):
+            big @ big  # queue ~tens of ms of GPU work
+        t0 = time.perf_counter()
+        arm.refresh(0, init=False)
+        timings[fmt] = time.perf_counter() - t0
+        torch.cuda.synchronize(device)
+    assert timings["packed_nosync"] < 0.25 * timings["bool"], timings
 
 
 def test_packed_native_status_on_installed_wheel(device):
@@ -316,3 +339,16 @@ def test_masked_enforces_query_time_causality(device):
     assert_close(om, reference_outputs(tr, 1), "float16")
     with pytest.raises(AssertionError, match="logical_pos > q_pos"):
         run_arm("compact", tr, device)
+
+
+def test_npz_roundtrip_through_pilot_equivalence(tmp_path, device):
+    """Proposed npz layout: export -> load_npz_trace -> the E0 integration checks (incl. fault cases)."""
+    from test_pilot_equivalence import check_case, list_cases
+
+    path = tmp_path / "selfcheck.npz"
+    F.export_selfcheck_npz(path)
+    cases = list_cases(path)
+    assert len(cases) == 2 * len(F.POSITIVE_CASES)
+    reports = [check_case(path, c, device) for c in cases]
+    assert any(r.get("fault_rope_detected") for r in reports)
+    assert any(r.get("fault_gqa_strided_detected") for r in reports)

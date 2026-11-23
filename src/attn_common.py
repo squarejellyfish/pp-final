@@ -68,30 +68,42 @@ class PagedMeta:
         return len(self.active) == 0
 
 
-def build_paged_meta(page_tables: Sequence[np.ndarray], kv_lens: Sequence[int], visible: Sequence[int],
-                     page_size: int) -> PagedMeta:
+def build_paged_meta(page_tables: Sequence[np.ndarray], kv_lens: np.ndarray, visible: np.ndarray,
+                     page_size: int, cache: Optional[Dict[tuple, Tuple[torch.Tensor, torch.Tensor]]] = None
+                     ) -> PagedMeta:
     """Build FlashInfer paged metadata over sequences with visible > 0.
 
     ``page_tables[b]`` lists the physical page ids of sequence ``b`` in logical page
     order (it may be longer than needed: only ``ceil(kv_len/P)`` entries are used).
+
+    ``cache`` (owned by the caller and cleared whenever ``page_tables`` changes) memoizes
+    ``(indptr, indices)`` per ``(active, n_pages)``: they only change when a sequence crosses a
+    page boundary or the active set changes, whereas ``last_page_len`` changes every step.
     """
     B = len(kv_lens)
-    active = np.array([b for b in range(B) if visible[b] > 0], dtype=np.int64)
-    lens = np.array([int(kv_lens[b]) for b in active], dtype=np.int64)
+    kv_lens = np.asarray(kv_lens, dtype=np.int64)
+    active = np.flatnonzero(np.asarray(visible) > 0)
+    lens = kv_lens[active]
     if np.any(lens <= 0):
         raise ValueError("a sequence with visible tokens must have kv_len > 0")
     n_pages = (lens + page_size - 1) // page_size
-    indptr = np.zeros(len(active) + 1, dtype=np.int32)
-    indptr[1:] = np.cumsum(n_pages)
-    if len(active):
-        indices = np.concatenate([page_tables[b][:n] for b, n in zip(active, n_pages)]).astype(np.int32)
-    else:
-        indices = np.zeros(0, dtype=np.int32)
+    key = (active.tobytes(), n_pages.tobytes())
+    hit = cache.get(key) if cache is not None else None
+    if hit is None:
+        indptr = np.zeros(len(active) + 1, dtype=np.int32)
+        indptr[1:] = np.cumsum(n_pages)
+        if len(active):
+            indices = np.concatenate([page_tables[b][:n] for b, n in zip(active, n_pages)]).astype(np.int32)
+        else:
+            indices = np.zeros(0, dtype=np.int32)
+        hit = (torch.from_numpy(indptr), torch.from_numpy(indices))
+        if cache is not None:
+            cache[key] = hit
     last = (lens - (n_pages - 1) * page_size).astype(np.int32)
     return PagedMeta(
         active=active,
-        kv_indptr=torch.from_numpy(indptr),
-        kv_indices=torch.from_numpy(indices),
+        kv_indptr=hit[0],
+        kv_indices=hit[1],
         kv_last_page_len=torch.from_numpy(last),
         kv_lens=lens,
         batch_size=B,
@@ -203,6 +215,7 @@ class SegmentTimer:
     """
 
     enabled: bool = True
+    nvtx: bool = False  # emit NVTX ranges per component (nsys timelines, E4)
     gpu_spans: List[_GpuSpan] = field(default_factory=list)
     host_spans: List[Tuple[str, int, float]] = field(default_factory=list)
     _pool: List[torch.cuda.Event] = field(default_factory=list)
@@ -212,23 +225,35 @@ class SegmentTimer:
 
     @contextmanager
     def gpu(self, name: str, step: int):
-        if not self.enabled:
+        if self.nvtx:
+            torch.cuda.nvtx.range_push(f"{name}[{step}]")
+        try:
+            if not self.enabled:
+                yield
+                return
+            s, e = self._event(), self._event()
+            s.record()
             yield
-            return
-        s, e = self._event(), self._event()
-        s.record()
-        yield
-        e.record()
-        self.gpu_spans.append(_GpuSpan(name, step, s, e))
+            e.record()
+            self.gpu_spans.append(_GpuSpan(name, step, s, e))
+        finally:
+            if self.nvtx:
+                torch.cuda.nvtx.range_pop()
 
     @contextmanager
     def host(self, name: str, step: int):
-        if not self.enabled:
+        if self.nvtx:
+            torch.cuda.nvtx.range_push(f"{name}[{step}]")
+        try:
+            if not self.enabled:
+                yield
+                return
+            t0 = time.perf_counter()
             yield
-            return
-        t0 = time.perf_counter()
-        yield
-        self.host_spans.append((name, step, (time.perf_counter() - t0) * 1e3))
+            self.host_spans.append((name, step, (time.perf_counter() - t0) * 1e3))
+        finally:
+            if self.nvtx:
+                torch.cuda.nvtx.range_pop()
 
     def sums(self, max_step_exclusive: Optional[int] = None) -> Dict[str, float]:
         """Sum component ms over steps < max_step_exclusive (requires a prior synchronize)."""

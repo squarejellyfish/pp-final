@@ -84,7 +84,8 @@ class ReplayArm:
         self.events = [i for i, ev in enumerate(trace.events) if ev.after_step < self.H]
         if not self.events:
             raise ValueError("no eviction event inside the horizon")
-        self.cap = int(max(L + self.H for L in trace.L_orig))  # max token ids / slots per sequence
+        # Max token ids / slots per sequence, rounded up to a multiple of 8 (row bit-packing).
+        self.cap = int(-(-max(L + self.H for L in trace.L_orig) // 8) * 8)
         self.out = torch.zeros(self.H, self.B, trace.num_qo_heads, self.d, dtype=self.dt, device=self.device)
         self.empty_query_steps = 0  # count of (step, seq) queries short-circuited to 0
 
@@ -93,6 +94,8 @@ class ReplayArm:
         self.visible = self.kv_len.copy()
         self.page_tables: List[np.ndarray] = []
         self._just_evented = False
+        self._meta_cache: Dict[tuple, tuple] = {}
+        self._meta_cache_tables: Optional[List[np.ndarray]] = None
 
         self._ev = {e: self._event_tensors(e) for e in self.events}
         self._init_maps()
@@ -245,7 +248,9 @@ class ReplayArm:
 
     def _plan(self, s: int, init: bool, custom_mask=None, packed_custom_mask=None) -> PagedMeta:
         with self.timer.host("init_plan" if init else "replan", s):
-            meta = build_paged_meta(self.page_tables, self.kv_len, self.visible, self.P)
+            if self._meta_cache_tables is not self.page_tables:  # new epoch -> new page tables
+                self._meta_cache, self._meta_cache_tables = {}, self.page_tables
+            meta = build_paged_meta(self.page_tables, self.kv_len, self.visible, self.P, self._meta_cache)
             self.attn.plan(meta, custom_mask=custom_mask, packed_custom_mask=packed_custom_mask)
         self.last_meta = meta
         return meta

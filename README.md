@@ -18,6 +18,16 @@ We build a deterministic replay harness aligned to **`Qwen/Qwen3-8B`** (`H_q=32,
 - [`docs/architecture-spec-v1.2.md`](docs/architecture-spec-v1.2.md) — Master technical specification (v1.2): primary literature audit, module contracts, 4-coordinate & two-stage page-table addressing rules, FlashInfer API contract, 9 blocking pilot fixtures, cost/memory model, statistical rules, `6.75 + 1.25 = 8.00` GPU-hour budget, and multi-GPU scaling protocol.
 - [`docs/proposal.md`](docs/proposal.md) — Original project proposal summary.
 
+## Impl-A GPU Runtime (Status & Quickstart)
+
+Implemented: `attn_common`, `layout_compact`, `layout_masked`, `bench_runner` (paired latency, isolated-subprocess memory, `torchrun` scaling, STREAM, profiling), `result_export`; see [`docs/impl-a-runtime.md`](docs/impl-a-runtime.md) for the design, timing boundaries, the proposed Impl-B trace npz layout, and pilot findings F1–F6 (including a FlashInfer 0.7.5.post1 `packed_custom_mask` bug and a host-device sync inside `plan(custom_mask=...)`).
+
+```bash
+bash scripts/setup_env.sh && source scripts/env.sh       # pinned torch 2.11.0+cu128 / flashinfer 0.7.5.post1
+pytest -v tests/test_gpu_adapters.py --device cuda:0     # Impl-A GPU self-check (9 pilot cases, fp16+bf16)
+bash scripts/run_e0.sh --out-dir results_raw/E0          # E0 pilot: gates P1-P4 + core GPU-hour forecast
+```
+
 ## Repository Layout (Target)
 
 ```text

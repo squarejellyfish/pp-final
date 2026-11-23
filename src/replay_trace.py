@@ -132,9 +132,14 @@ class ReplayTrace:
         return None
 
     def release_init_payload(self) -> None:
-        """Drop the token-ordered initial K/V staging copy (memory runs, after setup)."""
-        self.k_init = self.k_init[:0]
-        self.v_init = self.v_init[:0]
+        """Drop the token-ordered initial K/V staging copy (memory runs, after setup).
+
+        Replaces the tensors with fresh empty ones: a zero-length *view* (``k_init[:0]``) would keep
+        the whole storage alive.
+        """
+        shape = (0,) + tuple(self.k_init.shape[1:])
+        self.k_init = torch.empty(shape, dtype=self.k_init.dtype, device=self.k_init.device)
+        self.v_init = torch.empty(shape, dtype=self.v_init.dtype, device=self.v_init.device)
 
     # --------------------------------------------------------------- validation
     def validate(self) -> None:
@@ -335,7 +340,8 @@ def config_sha256(cfg: Dict[str, object]) -> str:
     return hashlib.sha256(json.dumps(cfg, sort_keys=True).encode()).hexdigest()
 
 
-def make_synthetic_trace(cfg: Dict[str, object], device: str | torch.device = "cuda:0") -> ReplayTrace:
+def make_synthetic_trace(cfg: Dict[str, object], device: str | torch.device = "cuda:0",
+                         shard: Optional[Sequence[int]] = None) -> ReplayTrace:
     """Build a deterministic single-event synthetic trace on `device` (dev benchmarking only).
 
     Values are N(0, 1) (Q, K) and N(0, 1) (V); with d=128 and the default
@@ -343,16 +349,32 @@ def make_synthetic_trace(cfg: Dict[str, object], device: str | torch.device = "c
     Determinism: survivors / page permutation use NumPy PCG64(seed); payloads use
     a torch generator seeded on `device` (bitwise reproducible on the same GPU
     model + torch version, which is all the dev traces require).
+
+    ``shard=(start, stop)`` (E3 request sharding) keeps only sequences
+    ``start..stop-1``: survivor sets are drawn for the full batch first and then
+    sliced, so the shards of ``P`` ranks carry exactly the survivor counts of the
+    ``P=1`` workload; payload values are drawn with ``seed + start`` (they do not
+    affect cost).
     """
-    B = int(cfg["B"])
-    L_orig = list(cfg["L_orig"])
+    B_full = int(cfg["B"])
+    L_full = list(cfg["L_orig"])
     P = int(cfg["page_size"])
     Hq, Hk, d = int(cfg["num_qo_heads"]), int(cfg["num_kv_heads"]), int(cfg["head_dim"])
     S = int(cfg["max_steps"])
     dt = torch_dtype(str(cfg["dtype"]))
     rng = np.random.default_rng(int(cfg["seed"]))
+    lo, hi = (0, B_full) if shard is None else (int(shard[0]), int(shard[1]))
+    if not 0 <= lo < hi <= B_full:
+        raise C.ContractError(f"invalid shard {shard} for B={B_full}")
+    survivors_full = [
+        _select_survivors(rng, L, int(round(float(cfg["r"]) * L)), str(cfg["pattern"]), int(cfg["cluster_len"]))
+        for L in L_full
+    ]
+    survivors = survivors_full[lo:hi]
+    L_orig = L_full[lo:hi]
+    B = hi - lo
     gen = torch.Generator(device=device)
-    gen.manual_seed(int(cfg["seed"]))
+    gen.manual_seed(int(cfg["seed"]) + lo)
     N = int(sum(L_orig))
 
     def randn(*shape):
@@ -363,15 +385,13 @@ def make_synthetic_trace(cfg: Dict[str, object], device: str | torch.device = "c
 
     n_pages = sum((L + P - 1) // P for L in L_orig)
     page_ids = rng.permutation(n_pages) if cfg["permute_pages"] else np.arange(n_pages)
-    survivors = [
-        _select_survivors(rng, L, int(round(float(cfg["r"]) * L)), str(cfg["pattern"]), int(cfg["cluster_len"]))
-        for L in L_orig
-    ]
     logical_pos_init = np.concatenate([np.arange(L, dtype=np.int32) for L in L_orig]) if N else np.zeros(0, np.int32)
     app_pos = np.stack([np.asarray(L_orig, dtype=np.int32) + s for s in range(S)])
     sha = config_sha256(cfg)
     L_tag = "x".join(sorted({f"{L // 1024}k" if L % 1024 == 0 else str(L) for L in L_orig}))
-    trace_id = f"dev_synth_b{B}_l{L_tag}_r{int(round(100 * float(cfg['r'])))}_{cfg['pattern']}_s{cfg['seed']}"
+    trace_id = f"dev_synth_b{B_full}_l{L_tag}_r{int(round(100 * float(cfg['r'])))}_{cfg['pattern']}_s{cfg['seed']}"
+    if shard is not None:
+        trace_id += f"_shard{lo}-{hi}"
     tr = ReplayTrace(
         trace_id=trace_id, trace_sha256=sha, split=str(cfg["split"]), dtype=str(cfg["dtype"]),
         page_size=P, num_qo_heads=Hq, num_kv_heads=Hk, head_dim=d,
@@ -381,7 +401,8 @@ def make_synthetic_trace(cfg: Dict[str, object], device: str | torch.device = "c
         q_logical_pos=app_pos.copy(), app_logical_pos=app_pos,
         events=[EvictionEvent(after_step=0, survivor_token_ids=survivors)],
         meta={"trace_source": "synthetic", "pattern": cfg["pattern"], "r": float(cfg["r"]),
-              "B": B, "L_orig_max": max(L_orig) if L_orig else 0, "generator_cfg": cfg},
+              "B": B, "B_full": B_full, "shard": [lo, hi],
+              "L_orig_max": max(L_orig) if L_orig else 0, "generator_cfg": cfg},
     )
     return tr
 
