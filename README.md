@@ -9,7 +9,7 @@ After a frozen KV-cache eviction policy selects surviving tokens, an inference r
 1. **Copy (Compact):** Physically gather surviving K/V vectors into contiguous paged slots using FlashInfer's tuple layout `(k_pool, v_pool)` (`kv_layout="NHD"`). Reduces per-step attention DRAM reads at the cost of initial copy traffic and a temporary peak-VRAM spike (`M_old + M_new + scratch`).
 2. **Keep (Masked):** Retain surviving K/V vectors in original physical slots and mask evicted slots before softmax via FlashInfer `BatchPrefillWithPagedKVCacheWrapper(workspace, kv_layout="NHD", backend="fa2")` (`causal=False`, `pos_encoding_mode="NONE"`). Avoids copy traffic and peak-VRAM spikes, but does not free physical pages and scans larger cached spans per step.
 
-We build a deterministic replay harness, an independent `float64` CPU oracle, a peak-memory-constrained cost controller with low-rank 4-configuration cross-GPU adaptation, and multi-GPU identical-RTX-4090 request-shard scaling experiments.
+We build a deterministic replay harness aligned to **`Qwen/Qwen3-8B`** (`H_q=32, H_kv=8, d=128, 36 layers`, native `bfloat16` with `float16` fallback — hybrid 1-layer replay combining controlled synthetic sweeps with real frozen post-QK-Norm/post-RoPE Qwen3-8B eviction traces and 36-layer-derived `M_budget`), an independent `float64` CPU oracle, a peak-memory-constrained cost controller with low-rank 4-configuration cross-GPU adaptation, and multi-GPU identical-RTX-4090 request-shard scaling experiments.
 
 > **Important (Double-Blind Submission — Dec 4, 2026):** Keep this repository private until the Dec 18 camera-ready code release, and do **not** include this repository URL or any author/lab identifiers in the anonymous Dec 4 submission PDF.
 

@@ -13,6 +13,14 @@ from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 SCHEMA_VERSION = "1.2"
 ALLOWED_SPLITS = ("dev", "cal", "held_out")
 ALLOWED_ARMS = ("compact", "masked")
+ALLOWED_DTYPES = ("bfloat16", "float16")
+ALLOWED_TRACE_SOURCES = ("synthetic", "qwen3_8b_real")
+DEFAULT_TOLERANCES_BY_DTYPE: Dict[str, Tuple[float, float]] = {
+    "float16": (2e-3, 2e-3),
+    "bfloat16": (1.5e-2, 1.5e-2),
+}
+QWEN3_8B_NUM_LAYERS = 36
+QWEN3_8B_WEIGHTS_GIB_BF16 = 15.26
 ALLOWED_OBS_ORDERS = ("query_before_append", "append_before_query")
 ALLOWED_CROSSING_OUTCOMES = (
     "resolved_crossover",
@@ -81,6 +89,9 @@ class TraceManifestEntry:
     retention_target: float
     max_steps: int
     trace_sha256: str
+    trace_source: str = "synthetic"
+    model_name: str = "Qwen/Qwen3-8B"
+    layer_idx: Optional[int] = None
 
     def validate(self) -> None:
         if self.schema_version != SCHEMA_VERSION:
@@ -91,8 +102,17 @@ class TraceManifestEntry:
             raise ContractError(f"Invalid split {self.split!r}")
         if self.observation_order not in ALLOWED_OBS_ORDERS:
             raise ContractError(f"Invalid observation_order {self.observation_order!r}")
-        if self.dtype != "float16":
-            raise ContractError(f"Minimum scope requires float16, got {self.dtype!r}")
+        if self.dtype not in ALLOWED_DTYPES:
+            raise ContractError(f"Expected dtype in {ALLOWED_DTYPES!r}, got {self.dtype!r}")
+        if self.trace_source not in ALLOWED_TRACE_SOURCES:
+            raise ContractError(
+                f"Expected trace_source in {ALLOWED_TRACE_SOURCES!r}, got {self.trace_source!r}"
+            )
+        if self.trace_source == "qwen3_8b_real":
+            if self.layer_idx is None or not (0 <= self.layer_idx < QWEN3_8B_NUM_LAYERS):
+                raise ContractError(
+                    f"qwen3_8b_real traces require 0 <= layer_idx < {QWEN3_8B_NUM_LAYERS}, got {self.layer_idx!r}"
+                )
         if self.kv_layout != "NHD_tuple":
             raise ContractError(f"Expected kv_layout 'NHD_tuple', got {self.kv_layout!r}")
         if self.page_size <= 0 or self.head_dim <= 0 or self.batch_size <= 0:
@@ -238,6 +258,30 @@ class Decision:
     T_pred_ms: Optional[float]
     peak_gib: float
     budget_rejection_type: str = "none"
+
+
+def tolerances_for_dtype(dtype: str) -> Tuple[float, float]:
+    """Return (rtol, atol) calibrated to IEEE binary16 or bfloat16 mantissa precision."""
+    if dtype not in DEFAULT_TOLERANCES_BY_DTYPE:
+        raise ContractError(f"Unsupported dtype for tolerance lookup: {dtype!r}")
+    return DEFAULT_TOLERANCES_BY_DTYPE[dtype]
+
+
+def qwen3_8b_per_layer_kv_budget_gib(
+    vram_gib: float,
+    weights_gib: float = QWEN3_8B_WEIGHTS_GIB_BF16,
+    runtime_overhead_gib: float = 1.74,
+    num_layers: int = QWEN3_8B_NUM_LAYERS,
+) -> float:
+    """Derive realistic per-layer KV budget from a 36-layer Qwen3-8B deployment envelope."""
+    if num_layers <= 0:
+        raise ContractError("num_layers must be positive")
+    avail = vram_gib - weights_gib - runtime_overhead_gib
+    if avail <= 0.0:
+        raise ContractError(
+            f"No KV headroom for {weights_gib:.2f} GiB weights + {runtime_overhead_gib:.2f} GiB overhead in {vram_gib:.2f} GiB VRAM"
+        )
+    return avail / float(num_layers)
 
 
 def latency_csv_columns() -> Tuple[str, ...]:

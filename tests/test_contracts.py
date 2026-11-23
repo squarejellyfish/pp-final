@@ -191,10 +191,63 @@ def test_budget_ledger_multi_gpu_billing():
     assert summary["total_within_cap"] == 1.0
 
 
+def test_qwen3_8b_hybrid_dtype_trace_source_and_budget():
+    # Both bfloat16 (Qwen3-8B native) and float16 (fallback) are accepted; float32 is rejected.
+    bf16_real = C.TraceManifestEntry(
+        schema_version=C.SCHEMA_VERSION,
+        trace_id="ho_qwen3_l18_32k",
+        family_id="fam_qwen3_32k",
+        split="held_out",
+        rng_seed=20261123,
+        dtype="bfloat16",
+        kv_layout="NHD_tuple",
+        page_size=16,
+        num_qo_heads=32,
+        num_kv_heads=8,
+        head_dim=128,
+        batch_size=1,
+        horizon_grid_H=(1, 2, 4, 8, 16, 32, 64),
+        observation_order="append_before_query",
+        eviction_pattern="qwen3_attn_score",
+        retention_target=0.25,
+        max_steps=64,
+        trace_sha256="b" * 64,
+        trace_source="qwen3_8b_real",
+        model_name="Qwen/Qwen3-8B",
+        layer_idx=18,
+    )
+    bf16_real.validate()
+
+    assert C.tolerances_for_dtype("float16") == (2e-3, 2e-3)
+    assert C.tolerances_for_dtype("bfloat16") == (1.5e-2, 1.5e-2)
+
+    budget_24g = C.qwen3_8b_per_layer_kv_budget_gib(24.0)
+    assert abs(budget_24g - (7.0 / 36.0)) < 1e-6, budget_24g
+
+    # Real Qwen3-8B trace without valid layer_idx must fail
+    try:
+        C.TraceManifestEntry(
+            **{**bf16_real.__dict__, "layer_idx": None}
+        ).validate()
+        raise AssertionError("Expected missing layer_idx error")
+    except C.ContractError:
+        pass
+
+    # Unsupported dtype must fail
+    try:
+        C.TraceManifestEntry(
+            **{**bf16_real.__dict__, "dtype": "float32"}
+        ).validate()
+        raise AssertionError("Expected unsupported dtype error")
+    except C.ContractError:
+        pass
+
+
 if __name__ == "__main__":
     test_manifest_split_and_horizon_guards()
     test_n_to_1_join_and_mixed_horizon_guard()
     test_cumulative_crossover_regressions()
     test_pointwise_ci_four_outcomes()
     test_budget_ledger_multi_gpu_billing()
-    print("ALL CONTRACT TESTS PASSED (5/5)")
+    test_qwen3_8b_hybrid_dtype_trace_source_and_budget()
+    print("ALL CONTRACT TESTS PASSED (6/6)")
