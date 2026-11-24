@@ -8,6 +8,8 @@ Fixture layout (proposed in docs/impl-a-runtime.md, "Trace interface"):
 * ``<prefix>meta_json``, ``<prefix>L_orig``, ... -- one trace per prefix (see `replay_trace.load_npz_trace`)
 * ``<prefix>o_ref``                  -- **required** Impl-B float64 oracle output ``[max_steps, B, H_q, d]``
 * ``<prefix>expected_last_page_len_{compact,masked}`` -- optional per-arm metadata at the final query
+* ``<prefix>expected_{kv_len,num_pages}_{compact,masked}`` -- optional per-arm ``[max_steps, B]`` metadata
+  seen by each query (Impl-B extension, docs/impl-b.md section 3)
 * ``<prefix>fault_cases``            -- optional string array; any of ``"rope"``, ``"gqa_strided"`` that
   MUST make this case fail tolerance (spec case 9 ``negative_fault_injections``)
 
@@ -42,7 +44,18 @@ def _run(arm: str, tr, device, fault=None):
     attn = PagedAttention(device, tr.num_qo_heads, tr.num_kv_heads, tr.head_dim, tr.page_size, tr.torch_dtype,
                           fault=fault)
     a = ARMS[arm](tr, attn, tr.max_steps, poison="nan", validate=fault is None)
+    seen = {"kv_len": [], "num_pages": []}
+    attend = a.attend
+
+    def recording_attend(s: int) -> None:  # per-query physical metadata, before the kernel runs
+        m = a.expected_meta_full()
+        seen["kv_len"].append(m["kv_len"])
+        seen["num_pages"].append(m["num_pages"])
+        attend(s)
+
+    a.attend = recording_attend
     run_segment(a)
+    a.seen_meta = {k: np.stack(v) for k, v in seen.items()}
     torch.cuda.synchronize(device)
     return a, a.out.double().cpu().numpy()
 
@@ -66,6 +79,12 @@ def check_case(path: Path, prefix: str, device) -> Dict[str, object]:
         if key in z.files:
             got = a.expected_meta_full()["last_page_len"]
             np.testing.assert_array_equal(got, z[key], err_msg=f"{prefix}/{arm}: last_page_len")
+        for field in ("kv_len", "num_pages"):
+            key = prefix + f"expected_{field}_{arm}"
+            if key in z.files:
+                np.testing.assert_array_equal(a.seen_meta[field], z[key][: tr.max_steps],
+                                              err_msg=f"{prefix}/{arm}: per-query {field}")
+                report[f"{arm}_{field}_checked"] = True
         outs[arm] = o
     assert np.allclose(outs["compact"], outs["masked"], rtol=rtol, atol=atol), f"{prefix}: cross-path mismatch"
     fk = prefix + "fault_cases"

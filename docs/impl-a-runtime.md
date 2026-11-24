@@ -2,8 +2,11 @@
 
 **Owner:** `Impl-A` (ENG-1: GPU runtime, tuple adapters, FlashInfer wrapper, runners, multi-GPU harness)
 **Spec:** [`architecture-spec-v1.2.md`](architecture-spec-v1.2.md) (section numbers below refer to it)
-**Status (2026-11-23):** all Impl-A modules implemented; Impl-A GPU self-check passes on RTX 4090
-(fp16 + bf16); Gate P1 against Impl-B's goldens is **pending `fixtures/pilot_tiny_v1.npz`**.
+**Status (2026-11-24):** all Impl-A modules implemented; Impl-A GPU self-check passes on RTX 4090
+(fp16 + bf16). **Gate P1 against Impl-B's goldens passes** on a local RTX 4090: 18/18 prefixes of
+`fixtures/pilot_tiny_v1.npz` (9 cases × bf16/fp16), both arms vs `o_ref`, cross-path, per-arm
+`last_page_len` and per-query `kv_len`/`num_pages`, and every declared fault (`rope`, `gqa_strided`)
+detected. Peer sign-off on the goldens (spec 6.1) is still open.
 Every number in this document comes from a local RTX 4090 (not the CSIE host) and is a pilot
 observation, not a paper result.
 
@@ -108,7 +111,7 @@ that the checkpoint syncs don't perturb results.
 permutes Q heads so that head `h` attends KV head `h % H_kv`; the test checks that this equals an fp64
 reference computed with the strided mapping, so the fault really is the intended bug.
 
-## 4. Trace interface (proposal for Impl-B — please confirm or amend)
+## 4. Trace interface (accepted by Impl-B — D3 closed; additions in `docs/impl-b.md` §3)
 
 `replay_trace.load_npz_trace(path, prefix)` reads one trace. A multi-case file carries a `cases`
 string array of prefixes (e.g. `"manual_zero_qk_0to5/"`). Keys (all relative to the prefix):
@@ -248,7 +251,7 @@ Spec 1.4 calls Compact infeasible for this cell, which holds only with advanced-
 **F6 — Minor spec inconsistency.** Section 3.4 asks for partial-page residues `{1, 7, 15}`, while
 case 4 in Section 6.1 is `L_orig=37, L_kept=19` (residues 5 and 3). The self-check covers both.
 
-## 7. Pending decisions (open as of 2026-11-23, block E1) and next steps
+## 7. Pending decisions (D1–D2 open, block E1; D3 closed) and next steps
 
 Each item lists the current code default, so runs made before a decision stay interpretable.
 
@@ -256,7 +259,7 @@ Each item lists the current code default, so runs made before a decision stay in
 | :--- | :--- | :--- | :--- | :--- |
 | D1 | **Masked-arm headline variant** (F1/F3): boolean `custom_mask` (frozen spec contract, syncs host and device every step) vs `packed_nosync` (equivalent output, async, relies on the F1 byte layout of 0.7.5.post1). | Architecture lead + Impl-A | `--mask-format bool`; `packed_nosync` is an opt-in ablation | Proposal: keep `bool` as primary, run `packed_nosync` as a labelled ablation, report F3. Only changes `bench_runner` defaults and E1 scripts. |
 | D2 | **Host-bound replay** (F4): `plan()` ≈ 300 µs per call dominates the per-step time. Options: (a) accept it and call the metric "attention replay incl. per-step planning"; (b) amortization knob, one plan shared by N attention calls (≈ N layers per decode step); (c) CUDA graphs (`use_cuda_graph=True`); (d) kernel-only timing from nsys. | Architecture lead | (a): `t_segment_host_wall_ms` includes planning; `t_attn_cuda_sum_ms` is reported separately | (b) adds a `--layers-per-plan` flag in `arm_base`/`bench_runner`; (c) needs fixed-shape plans per epoch; (d) uses `scripts/profile_nsys.sh`. Affects how H1 and E3 read and the P4 forecast (re-run `scripts/e0_forecast.py`). |
-| D3 | **Impl-B trace format**: confirm or amend the npz layout in §4 and deliver `fixtures/pilot_tiny_v1.npz` with `o_ref` (Gate P1). | Impl-B | `replay_trace.load_npz_trace` implements the §4 proposal; `scripts/export_impl_a_fixtures.py` writes a working example | If Impl-B's layout differs, only `load_npz_trace` changes. Then run `pytest tests/test_pilot_equivalence.py --fixture fixtures/pilot_tiny_v1.npz` to close P1. |
+| D3 | ~~**Impl-B trace format**~~ — **closed 2026-11-24.** Impl-B accepted the §4 layout as-is plus additive keys (`docs/impl-b.md` §3) and delivered `fixtures/pilot_tiny_v1.npz` with `o_ref`. | Impl-B | `replay_trace.load_npz_trace` reads the fixture unchanged | Gate P1 passes (18/18 on RTX 4090); `test_pilot_equivalence.py` now also checks the per-query `expected_{kv_len,num_pages}_{arm}` extras. |
 
 Other next steps:
 

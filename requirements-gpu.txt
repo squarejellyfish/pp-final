@@ -7,5 +7,6 @@ flashinfer-python==0.7.5.post1
 cuda-python==12.9.10
 cuda-bindings==12.9.10
 numpy==2.2.6
+scipy==1.15.3                # Impl-B cost_controller (nnls, lsq_linear)
 nvidia-ml-py==13.615.71
 pytest==9.2.0

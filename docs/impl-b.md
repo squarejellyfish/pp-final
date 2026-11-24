@@ -20,6 +20,7 @@ Tests (CPU, ~5 s): `pytest -q tests/test_cpu_oracle.py tests/test_trace_io.py te
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements-cpu.txt
 .venv/bin/pytest -q tests                       # GPU tests from Impl-A skip without CUDA
+# On a GPU host, scripts/setup_env.sh builds one .venv for both sides (SciPy is pinned in requirements-gpu.txt).
 ```
 
 ## 2. Frozen step semantics (shared by the generator, validator, and oracle)
@@ -98,7 +99,7 @@ python -c "import sys; sys.path.insert(0,'src'); from trace_io import verify_man
 
 ## 7. Open items needing other owners
 
-1. **Impl-A:** run Gate P1 on the 4090 with `pytest -v tests/test_pilot_equivalence.py --fixture fixtures/pilot_tiny_v1.npz --device cuda:0`. It should pick up all 18 prefixes.
+1. ~~**Impl-A:** run Gate P1 on the 4090~~ — **done 2026-11-24** (integration branch): `pytest -v tests/test_pilot_equivalence.py --fixture fixtures/pilot_tiny_v1.npz --device cuda:0` passes all 18 prefixes on a local RTX 4090, including the per-query `expected_kv_len`/`expected_num_pages` extras and every declared fault case.
 2. **Peer sign-off** (spec 6.1): someone other than Impl-A should review the golden values in §4. The hand-checkable ones are covered by `tests/test_cpu_oracle.py::test_manual_*` and `test_nonzero_qk_spec_3_3_values`.
 3. **Architecture lead:** choose the headline compact scratch mode (finding above) and the eviction policy for real traces.
 4. **GPU:** the Qwen3-8B capture script and the E1/E2 runs. Then run `evaluation.py fit` → `adapt` → `evaluate`.
