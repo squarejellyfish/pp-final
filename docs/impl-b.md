@@ -94,8 +94,8 @@ python -c "import sys; sys.path.insert(0,'src'); from trace_io import verify_man
   * BW rescaling (`--bw-ratio` = BW₄₀₉₀/BW_target)
   * optionally, a per-device fit
 
-  The bound is hindsight-best-feasible, using measured `peak_alloc − baseline_alloc ≤ budget` from `memory_isolated.csv`. Outputs are `regret_summary.csv` (median, IQR, max, mean, feasibility-violation rate), `decisions.csv`, and `amortization.csv` (N_amort in seconds/seconds).
-* **Crossover** (`crossover`). For each trace and H, a pointwise 95% percentile bootstrap CI of the paired masked−compact difference (matched on `pair_idx`), classified with `contracts.classify_pointwise_ci_grid`.
+  The bound is hindsight-best-feasible, using measured `peak_alloc − baseline_alloc ≤ budget` from `memory_isolated.csv`. Memory evidence is joined N:1 on the full spec 2.5 key `(env_id, resource_id, trace_id, trace_sha256, arm, H)`; replicates count as feasible only if every one is. A latency cell with no matching memory record, or with rows from more than one environment, resource or trace hash, raises `ContractError`. Missing evidence is never assumed feasible. Outputs are `regret_summary.csv` (median, IQR, max, mean, feasibility-violation rate), `decisions.csv`, and `amortization.csv` (N_amort in seconds/seconds).
+* **Crossover** (`crossover`). For each trace and H, a pointwise 95% percentile bootstrap CI of the paired masked−compact difference (matched on `(run_id, pair_idx)`, so repeated runs are kept as separate pairs and a duplicate row raises), classified with `contracts.classify_pointwise_ci_grid`.
 
 ## 7. Open items needing other owners
 

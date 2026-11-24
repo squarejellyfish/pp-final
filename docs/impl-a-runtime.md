@@ -27,7 +27,7 @@ observation, not a paper result.
 | `tests/test_gpu_adapters.py` | — | Impl-A self-check: 9 pilot cases × both arms × fp16/bf16, metadata, faults, gather/mask variants |
 | `tests/test_pilot_equivalence.py` | E0 test | Consumes Impl-B's `pilot_tiny_v1.npz` (skips until it exists) |
 | `tests/reference_fp64.py` | — | Impl-A's fp64 *semantic* reference (token sets only; shares no code with the arms). **Not** the Impl-B oracle. |
-| `scripts/run_e0.sh`, `scripts/e0_forecast.py` | E0 | Pilot driver (P1–P4) and core GPU-hour forecast |
+| `scripts/run_e0.sh`, `scripts/e0_forecast.py` | E0 | Pilot driver (P1–P4) and core GPU-hour forecast. Both exit nonzero on a failed gate (a missing Impl-B fixture fails P1; `e0_forecast.py` exits 3 when the forecast exceeds 6.75 GPU-h) |
 | `scripts/run_e3.sh`, `scripts/profile_{nsys,ncu}.sh` | E3 / E4 | torchrun scaling and standalone profiling wrappers |
 
 ## 2. Environment
@@ -113,7 +113,11 @@ reference computed with the strided mapping, so the fault really is the intended
 
 ## 4. Trace interface (accepted by Impl-B — D3 closed; additions in `docs/impl-b.md` §3)
 
-`replay_trace.load_npz_trace(path, prefix)` reads one trace. A multi-case file carries a `cases`
+`replay_trace.load_npz_trace(path, prefix)` reads one trace **through Impl-B's
+`trace_io.read_trace`**, so the semantic validator runs and the recorded content hash
+(`meta_json.trace_sha256`) is recomputed from the stored arrays. A trace edited after hashing, or
+one with no recorded hash, is rejected before anything reaches the GPU. With `--trace-npz`,
+`bench_runner` takes the split from the file. A multi-case file carries a `cases`
 string array of prefixes (e.g. `"manual_zero_qk_0to5/"`). Keys (all relative to the prefix):
 
 | Key | Shape / type | Meaning |
@@ -161,8 +165,12 @@ bash scripts/profile_nsys.sh masked 4 32768 16                            # E4 (
 * Each process appends one row to `<out-dir>/gpu_ledger.csv` (`num_active_gpus × wall_s`, all setup,
   JIT and warm-up included). `scale` bills `P ×` the slowest rank's process wall time.
 * `results.csv` rows: `max_*_err_vs_oracle` are **NaN unless the trace carries Impl-B's `o_ref`**.
-  Cross-path agreement and NaN checks run in an untimed validation pass, and the run aborts on
-  mismatch (details in `run_summary.json`). `gpu_context_s` is the wall time of that row's
+  An untimed validation pass runs before the timed trials and aborts the run (details in
+  `run_summary.json`) on NaN/Inf, on cross-path disagreement, or, when `o_ref` is present, if
+  **either arm** misses `tolerances_for_dtype` against the oracle (so two equally wrong outputs
+  cannot pass). Without `o_ref` only cross-path is checked and a warning is printed;
+  `--require-oracle` turns that into an error (use it for frozen manifest traces that carry
+  `o_ref`). `--allow-mismatch` bypasses all three checks and is for debugging only. `gpu_context_s` is the wall time of that row's
   (pair, arm) segment including untimed setup; with nested prefixes it repeats on every `H` row of
   the run, so sum the ledger rather than this column.
 * `M_budget_gib` defaults to `qwen3_8b_per_layer_kv_budget_gib(nominal VRAM)` (0.194 GiB at 24 GiB).

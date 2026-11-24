@@ -60,6 +60,9 @@ def _low_precision_replay(tr):
     return out
 
 
+FP64_RECOMPUTE_TOL = 1e-12
+
+
 @pytest.fixture(scope="module")
 def regenerated():
     return PF.build_pilot_traces()
@@ -74,7 +77,12 @@ def test_case_is_valid_reproducible_and_oracle_consistent(prefix, regenerated):
     tr = read_trace(FIXTURE, prefix)  # validates structure + recorded trace_sha256
     gen = regenerated[prefix]
     assert tr.content_sha256() == gen.content_sha256(), "fixture differs from generator output"
-    np.testing.assert_array_equal(tr.o_ref, run_oracle(tr).o_ref)
+    # The stored o_ref was computed on another machine; a float64 recompute may differ in the last
+    # bits from BLAS/einsum summation order (~1e-15 observed on macOS ARM64 vs Linux x86-64).  The
+    # bound N*eps*max|V| for N <= ~200 tokens is ~1e-13, so 1e-12 still catches any real oracle
+    # change while sitting 9 orders below the fp16/bf16 Gate P1 tolerance (2e-3).  Inputs, hashes,
+    # integer metadata and copied payloads stay exact (asserted above and below).
+    np.testing.assert_allclose(tr.o_ref, run_oracle(tr).o_ref, rtol=FP64_RECOMPUTE_TOL, atol=FP64_RECOMPUTE_TOL)
     assert tr.dtype in C.ALLOWED_DTYPES and tr.trace_id.endswith(prefix.split(".")[-1].rstrip("/"))
     for k in ("k_init", "v_init", "q", "k_app", "v_app"):
         a = getattr(tr, k).astype(np.float32)

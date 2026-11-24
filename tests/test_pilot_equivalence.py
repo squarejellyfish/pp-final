@@ -23,7 +23,11 @@ from typing import Dict, List
 
 import numpy as np
 import pytest
-import torch
+
+# GPU-only module: skip at collection (before any torch / FlashInfer import) on the documented
+# CPU-only install (requirements-cpu.txt), instead of failing with an import error.
+torch = pytest.importorskip("torch")
+pytest.importorskip("flashinfer")
 
 import contracts as C
 from arm_base import run_segment
