@@ -58,3 +58,14 @@ Do not launch `E1–E5` sweeps until all four gates pass:
 2. Boolean `custom_mask` passes on reference RTX 4090 (pre-packed `packed_custom_mask` enabled only if it passes `unequal_batch_non_mult8_ragged_dst`).
 3. Isolated subprocess peak memory (`memory_isolated.csv`) fits target VRAM with `>= 15%` headroom and logs `scratch_planes_coexist_bool`.
 4. Extrapolated core (`E0–E4`) runtime forecast is **`<= 6.75` GPU-hours** (preserving the `1.25` GPU-hour `E5` reserve inside the **`8.00` GPU-hour hard cap**, billing every active GPU).
+
+## Impl-B Oracle, Traces & Controller (Status & Quickstart)
+
+Implemented (CPU only, zero shared code with Impl-A): `trace_io`, `cpu_oracle`, `trace_gen` (+ manifest plan and real-capture converter), `fixtures/pilot_tiny_v1.npz` (9 Gate-P1 cases × {bf16, fp16} with `o_ref`), `cost_controller` (3 mandatory regressions, low-rank adaptation with rank check), and `evaluation` (bootstrap crossover classes, regret, amortization). See [`docs/impl-b.md`](docs/impl-b.md) for the frozen step semantics, the D3 answer, fixture contents and open items.
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements-cpu.txt
+.venv/bin/pytest -q tests                                   # CPU suites (GPU suites skip without CUDA)
+python src/trace_gen.py pilot                               # regenerate fixtures/pilot_tiny_v1.npz
+python src/trace_gen.py manifest --out-dir traces_generated/manifest_v1 --oracle small
+```
