@@ -1,0 +1,254 @@
+% PPoPP 規定：參考文獻必須
+%   (1) 列出所有作者（不可用 "and others" / et al.）
+%   (2) 寫明出版年份與會議/期刊名稱（不能只給 DOI 連結）
+% 建議從 ACM DL / DBLP 匯出 BibTeX 後再檢查作者是否完整。
+
+@inproceedings{blumofe1995cilk,
+  author    = {Robert D. Blumofe and Christopher F. Joerg and Bradley C. Kuszmaul
+               and Charles E. Leiserson and Keith H. Randall and Yuli Zhou},
+  title     = {Cilk: An Efficient Multithreaded Runtime System},
+  booktitle = {Proceedings of the Fifth ACM SIGPLAN Symposium on Principles and
+               Practice of Parallel Programming (PPoPP '95)},
+  year      = {1995},
+  pages     = {207--216},
+  publisher = {ACM},
+  address   = {Santa Barbara, CA, USA},
+  doi       = {10.1145/209936.209958},
+}
+
+@article{dagum1998openmp,
+  author    = {Leonardo Dagum and Ramesh Menon},
+  title     = {{OpenMP}: An Industry Standard {API} for Shared-Memory Programming},
+  journal   = {IEEE Computational Science and Engineering},
+  volume    = {5},
+  number    = {1},
+  pages     = {46--55},
+  year      = {1998},
+  doi       = {10.1109/99.660313},
+}
+
+@book{herlihy2020art,
+  author    = {Maurice Herlihy and Nir Shavit and Victor Luchangco and Michael Spear},
+  title     = {The Art of Multiprocessor Programming},
+  edition   = {2nd},
+  publisher = {Morgan Kaufmann},
+  address   = {Cambridge, MA, USA},
+  year      = {2020},
+}
+
+% ---------------------------------------------------------------------
+% Project references. Author lists verified against arXiv abstract pages
+% on 2026-11-24 (complete, in order). Venues taken from arXiv comments.
+% ---------------------------------------------------------------------
+
+@inproceedings{kwon2023vllm,
+  author    = {Woosuk Kwon and Zhuohan Li and Siyuan Zhuang and Ying Sheng and Lianmin Zheng
+               and Cody Hao Yu and Joseph E. Gonzalez and Hao Zhang and Ion Stoica},
+  title     = {Efficient Memory Management for Large Language Model Serving with {PagedAttention}},
+  booktitle = {Proceedings of the 29th ACM Symposium on Operating Systems Principles (SOSP '23)},
+  year      = {2023},
+  pages     = {611--626},
+  publisher = {ACM},
+  address   = {Koblenz, Germany},
+  doi       = {10.1145/3600006.3613165},
+}
+
+@inproceedings{ye2025flashinfer,
+  author    = {Zihao Ye and Lequn Chen and Ruihang Lai and Wuwei Lin and Yineng Zhang
+               and Stephanie Wang and Tianqi Chen and Baris Kasikci and Vinod Grover
+               and Arvind Krishnamurthy and Luis Ceze},
+  title     = {{FlashInfer}: Efficient and Customizable Attention Engine for {LLM} Inference Serving},
+  booktitle = {Proceedings of the Eighth Conference on Machine Learning and Systems (MLSys 2025)},
+  year      = {2025},
+  address   = {Santa Clara, CA, USA},
+  eprint    = {2501.01005},
+  archiveprefix = {arXiv},
+}
+
+@inproceedings{dao2024flashattention2,
+  author    = {Tri Dao},
+  title     = {{FlashAttention-2}: Faster Attention with Better Parallelism and Work Partitioning},
+  booktitle = {The Twelfth International Conference on Learning Representations (ICLR 2024)},
+  year      = {2024},
+  publisher = {OpenReview.net},
+  address   = {Vienna, Austria},
+  note      = {arXiv:2307.08691},
+}
+
+@inproceedings{ainslie2023gqa,
+  author    = {Joshua Ainslie and James Lee-Thorp and Michiel de Jong and Yury Zemlyanskiy
+               and Federico Lebr{\'o}n and Sumit Sanghai},
+  title     = {{GQA}: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints},
+  booktitle = {Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing (EMNLP 2023)},
+  year      = {2023},
+  publisher = {Association for Computational Linguistics},
+  address   = {Singapore},
+  note      = {arXiv:2305.13245},
+}
+
+@article{su2021roformer,
+  author    = {Jianlin Su and Yu Lu and Shengfeng Pan and Ahmed Murtadha and Bo Wen and Yunfeng Liu},
+  title     = {{RoFormer}: Enhanced Transformer with Rotary Position Embedding},
+  journal   = {Neurocomputing},
+  volume    = {568},
+  pages     = {127063},
+  year      = {2024},
+  doi       = {10.1016/j.neucom.2023.127063},
+}
+
+@inproceedings{zhang2023h2o,
+  author    = {Zhenyu Zhang and Ying Sheng and Tianyi Zhou and Tianlong Chen and Lianmin Zheng
+               and Ruisi Cai and Zhao Song and Yuandong Tian and Christopher R{\'e} and Clark Barrett
+               and Zhangyang Wang and Beidi Chen},
+  title     = {{H$_2$O}: Heavy-Hitter Oracle for Efficient Generative Inference of Large Language Models},
+  booktitle = {Advances in Neural Information Processing Systems 36 (NeurIPS 2023)},
+  year      = {2023},
+  publisher = {Curran Associates, Inc.},
+  address   = {New Orleans, LA, USA},
+  note      = {arXiv:2306.14048},
+}
+
+@inproceedings{li2024snapkv,
+  author    = {Yuhong Li and Yingbing Huang and Bowen Yang and Bharat Venkitesh and Acyr Locatelli
+               and Hanchen Ye and Tianle Cai and Patrick Lewis and Deming Chen},
+  title     = {{SnapKV}: {LLM} Knows What You are Looking for Before Generation},
+  booktitle = {Advances in Neural Information Processing Systems 37 (NeurIPS 2024)},
+  year      = {2024},
+  publisher = {Curran Associates, Inc.},
+  address   = {Vancouver, BC, Canada},
+  note      = {arXiv:2404.14469},
+}
+
+@inproceedings{xiao2024streamingllm,
+  author    = {Guangxuan Xiao and Yuandong Tian and Beidi Chen and Song Han and Mike Lewis},
+  title     = {Efficient Streaming Language Models with Attention Sinks},
+  booktitle = {The Twelfth International Conference on Learning Representations (ICLR 2024)},
+  year      = {2024},
+  publisher = {OpenReview.net},
+  address   = {Vienna, Austria},
+  note      = {arXiv:2309.17453},
+}
+
+@inproceedings{zhang2025diffkv,
+  author    = {Yanqi Zhang and Yuwei Hu and Runyuan Zhao and John C. S. Lui and Haibo Chen},
+  title     = {{DiffKV}: Differentiated Memory Management for Large Language Models with Parallel {KV} Compaction},
+  booktitle = {Proceedings of the 31st ACM Symposium on Operating Systems Principles (SOSP '25)},
+  year      = {2025},
+  publisher = {ACM},
+  address   = {Seoul, Republic of Korea},
+  note      = {arXiv:2412.03131},
+}
+
+@misc{rehg2024kvcompress,
+  author    = {Isaac Rehg},
+  title     = {{KV-Compress}: Paged {KV}-Cache Compression with Variable Compression Rates per Attention Head},
+  eprint        = {2410.00161},
+  archiveprefix = {arXiv},
+  year      = {2024},
+}
+
+@inproceedings{ramachandran2026thinkv,
+  author    = {Akshat Ramachandran and Marina Neseem and Charbel Sakr and Rangharajan Venkatesan
+               and Brucek Khailany and Tushar Krishna},
+  title     = {{ThinKV}: Thought-Adaptive {KV} Cache Compression for Efficient Reasoning Models},
+  booktitle = {The Fourteenth International Conference on Learning Representations (ICLR 2026)},
+  year      = {2026},
+  publisher = {OpenReview.net},
+  address   = {Rio de Janeiro, Brazil},
+  note      = {arXiv:2510.01290},
+}
+
+@misc{chittyvenkata2025pagedeviction,
+  author    = {Krishna Teja Chitty-Venkata and Jie Ye and Xian-He Sun and Anthony Kougkas
+               and Murali Emani and Venkatram Vishwanath and Bogdan Nicolae},
+  title     = {{PagedEviction}: Structured Block-wise {KV} Cache Pruning for Efficient Large Language Model Inference},
+  eprint        = {2509.04377},
+  archiveprefix = {arXiv},
+  year      = {2025},
+}
+
+@misc{mao2026triattention,
+  author    = {Weian Mao and Xi Lin and Wei Huang and Yuxin Xie and Tianfu Fu and Bohan Zhuang
+               and Song Han and Yukang Chen},
+  title     = {{TriAttention}: Efficient Long Reasoning with Trigonometric {KV} Compression},
+  eprint        = {2604.04921},
+  archiveprefix = {arXiv},
+  year      = {2026},
+}
+
+@misc{shi2026msa,
+  author    = {Chunan Shi and Yilei Chen and Yilin Chen and Xupeng Miao and Bin Cui},
+  title     = {Multi-Segment Attention: Enabling Efficient {KV}-Cache Management for Faster Large Language Model Serving},
+  eprint        = {2606.02964},
+  archiveprefix = {arXiv},
+  year      = {2026},
+}
+
+@misc{li2026confkv,
+  author    = {Yubo Li and Yidi Miao},
+  title     = {{CONF-KV}: Confidence-Aware {KV} Cache Eviction with Mixed-Precision Storage for Long-Horizon {LLM}},
+  eprint        = {2605.24786},
+  archiveprefix = {arXiv},
+  year      = {2026},
+}
+
+@misc{su2026longflow,
+  author    = {Yi Su and Zhenxu Tian and Dan Qiao and Yuechi Zhou and Juntao Li and Min Zhang},
+  title     = {{LongFlow}: Efficient {KV} Cache Compression for Reasoning Models},
+  eprint        = {2603.11504},
+  archiveprefix = {arXiv},
+  year      = {2026},
+}
+
+@misc{lee2026crossover,
+  author    = {Jungseob Lee and Seungyoon Lee and Seongtae Hong and Sugyeong Eo and Heuiseok Lim},
+  title     = {Where Activation Sparsity and {KV}-Cache Sparsity Cross in {LLM} Decoding},
+  eprint        = {2609.33889},
+  archiveprefix = {arXiv},
+  year      = {2026},
+}
+
+@misc{ringlein2025portability,
+  author    = {Burkhard Ringlein and Thomas Parnell and Radu Stoica},
+  title     = {{GPU} Performance Portability needs Autotuning},
+  eprint        = {2505.03780},
+  archiveprefix = {arXiv},
+  year      = {2025},
+}
+
+@inproceedings{randall2023transfer,
+  author    = {Thomas Randall and Jaehoon Koo and Brice Videau and Michael Kruse and Xingfu Wu
+               and Paul Hovland and Mary Hall and Rong Ge and Prasanna Balaprakash},
+  title     = {Transfer-Learning-Based Autotuning Using {Gaussian} Copula},
+  booktitle = {Proceedings of the 37th International Conference on Supercomputing (ICS '23)},
+  year      = {2023},
+  pages     = {37--49},
+  publisher = {ACM},
+  address   = {Orlando, FL, USA},
+  doi       = {10.1145/3577193.3593712},
+}
+
+@inproceedings{amdahl1967,
+  author    = {Gene M. Amdahl},
+  title     = {Validity of the Single Processor Approach to Achieving Large Scale Computing Capabilities},
+  booktitle = {Proceedings of the AFIPS Spring Joint Computer Conference},
+  year      = {1967},
+  pages     = {483--485},
+  publisher = {ACM},
+  address   = {Atlantic City, NJ, USA},
+  doi       = {10.1145/1465482.1465560},
+}
+
+@misc{nvidia2026trtllm,
+  author       = {{NVIDIA}},
+  title        = {{TensorRT-LLM}: {KV}-Cache Compression ({TriAttention}) and Compaction Modules},
+  year         = {2026},
+  howpublished = {Source code, \texttt{tensorrt\_llm/\_torch/kv\_cache\_compression}, commits c2cfbd6c and 5ac22596},
+}
+
+@misc{qwen3_8b,
+  author       = {{Qwen Team}},
+  title        = {{Qwen3-8B}},
+  year         = {2025},
+  howpublished = {Model card and configuration, Hugging Face (\texttt{Qwen/Qwen3-8B})},
+}

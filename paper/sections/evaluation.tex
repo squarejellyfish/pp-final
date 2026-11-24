@@ -1,0 +1,58 @@
+\section{Evaluation}
+\label{sec:eval}
+
+\todo{The whole section is pending. Write it only from the frozen,
+versioned CSVs (Dec~1 data freeze); do not transcribe numbers by hand.}
+
+\subsection{Experimental Setup}
+\label{sec:eval:setup}
+
+\paragraph{Platforms.}
+\todo{Table~2 from \texttt{env\_manifest.json}: GPU model, SM architecture,
+memory size and type, driver, CUDA, PyTorch and FlashInfer versions, power
+mode and clocks for each device actually used (RTX 4090 source, RTX 3090
+target, RTX 5070\,Ti Laptop if it passed E0). Record the allocated GPU count
+and host topology for the multi-GPU runs.}
+
+\paragraph{Workloads and traces.}
+\todo{Synthetic grid actually run (context, batch, retention, clustered vs.\
+scattered, $H \in \{1,\dots,64\}$), the real Qwen3-8B traces (lengths,
+layers sampled), dtype (bfloat16 or float16 fallback), the dev / cal /
+held-out cell counts after any pruning, and the $\Mbud$ values used.}
+
+\paragraph{Measurement protocol.}
+\todo{Warm-up, number of paired randomized repeats, unprofiled CUDA events
+vs.\ synchronized host time, isolated-subprocess peak memory, the pointwise
+95\% bootstrap CIs and the four-outcome classification, and the total
+GPU-hours from \texttt{gpu\_ledger.csv}.}
+
+\subsection{Results}
+\label{sec:eval:results}
+
+\paragraph{Correctness (E0).}
+\todo{Pass/fail of all nine fixtures and both fault injections per GPU;
+maximum absolute and relative error against the oracle.}
+
+\paragraph{Copy vs.\ keep crossover (H1, E1).}
+\todo{Fig.~2: paired $\Delta T(H)$ with pointwise 95\% CIs per regime;
+report each regime as resolved crossover, sampled-range advantage, partially
+resolved or insufficient evidence.}
+
+\paragraph{Cost breakdown and peak memory (E1).}
+\todo{Fig.~3: stacked maintenance / attention components, and isolated peak
+memory vs.\ $\Mbud$, including the cases where \compact is infeasible.}
+
+\paragraph{Cross-GPU adaptation (H2, E2).}
+\todo{Fig.~4: held-out regret (median, IQR, worst case), feasibility
+violations, $\Ccal$ and $N_{\mathrm{amort}}$ for the adapted controller and
+all comparators. Report a negative result if bandwidth rescaling or a fixed
+policy matches it.}
+
+\paragraph{Multi-GPU scaling (E3).}
+\todo{Fig.~5: strong-scaling speedup and efficiency and weak-scaling
+efficiency on the verified number of RTX 4090s, with $t_{\mathrm{coord}}$.}
+
+\paragraph{Profiling (E4).}
+\todo{Table~3: \texttt{ncu} DRAM bytes read and written, percentage of
+measured device-to-device bandwidth, dispatched kernel names; state whether
+the custom-copy gate triggered.}
