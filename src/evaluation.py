@@ -125,12 +125,24 @@ def aggregate(rows: Sequence[Mapping[str, object]], time_col: str = DEFAULT_TIME
 
 def paired_differences(rows: Sequence[Mapping[str, object]], trace_id: str, H: int,
                        time_col: str = DEFAULT_TIME_COL) -> np.ndarray:
-    """Delta_p(H) = T_masked,p - T_compact,p matched on pair_idx (spec 5.2)."""
-    by_pair: Dict[int, Dict[str, float]] = {}
+    """Delta_p(H) = T_masked,p - T_compact,p matched on (run_id, pair_idx) (spec 5.2).
+
+    ``pair_idx`` restarts at 0 in every bench run, so pairs from repeated runs of the same trace
+    are kept apart by ``run_id``.  Two rows for the same (run_id, pair_idx, arm) are a duplicate
+    and raise instead of one silently overwriting the other.
+    """
+    by_pair: Dict[Tuple[str, int], Dict[str, float]] = {}
     for r in usable(rows):
         if str(r["trace_id"]) == trace_id and int(r["H"]) == H:
-            by_pair.setdefault(int(r["pair_idx"]), {})[str(r["arm"])] = float(r[time_col])
-    d = [p["masked"] - p["compact"] for p in by_pair.values() if "masked" in p and "compact" in p]
+            key = (str(r.get("run_id") or ""), int(r["pair_idx"]))
+            arm = str(r["arm"])
+            slot = by_pair.setdefault(key, {})
+            if arm in slot:
+                raise C.ContractError(f"duplicate latency row for trace {trace_id!r} H={H} "
+                                      f"run_id={key[0]!r} pair_idx={key[1]} arm={arm!r}")
+            slot[arm] = float(r[time_col])
+    d = [by_pair[k]["masked"] - by_pair[k]["compact"] for k in sorted(by_pair)
+         if "masked" in by_pair[k] and "compact" in by_pair[k]]
     return np.asarray(d, dtype=np.float64)
 
 
@@ -222,15 +234,48 @@ def fixed_policy(arm: str) -> Policy:
     return Policy(f"always_{arm}", lambda wl: arm, 0.0)
 
 
-def measured_feasibility(mem_rows: Sequence[Mapping[str, object]], budget_gib: float,
-                         use: str = "alloc") -> Dict[CellKey, bool]:
-    """(trace, arm, H) -> incremental peak (peak - baseline) <= budget and no device OOM."""
-    out: Dict[CellKey, bool] = {}
+JoinKey = Tuple[str, str, str, str, str, int]  # (env_id, resource_id, trace_id, trace_sha256, arm, H)
+JOIN_COLUMNS = ("env_id", "resource_id", "trace_id", "trace_sha256", "arm", "H")
+
+
+def join_key(row: Mapping[str, object], what: str) -> JoinKey:
+    """The spec 2.5 composite key, the same one as ``LatencyRow/IsolatedMemoryRow.join_key()``."""
+    missing = [c for c in JOIN_COLUMNS if row.get(c) is None or str(row.get(c)) == ""]
+    if missing:
+        raise C.ContractError(f"{what} row lacks join column(s) {missing}: {dict(row)!r}")
+    return (str(row["env_id"]), str(row["resource_id"]), str(row["trace_id"]), str(row["trace_sha256"]),
+            str(row["arm"]), int(row["H"]))
+
+
+def measured_feasibility(latency_rows: Sequence[Mapping[str, object]], mem_rows: Sequence[Mapping[str, object]],
+                         budget_gib: float, use: str = "alloc") -> Dict[CellKey, bool]:
+    """(trace, arm, H) -> incremental peak (peak - baseline) <= budget and no device OOM.
+
+    Isolated-memory evidence is joined N:1 on the full composite key
+    ``(env_id, resource_id, trace_id, trace_sha256, arm, H)``.  Replicates of one key are combined
+    conservatively (feasible only if every replicate is).  A latency row without a matching memory
+    record, or latency rows for one (trace, arm, H) cell that come from more than one
+    environment / resource / trace hash, raise ``ContractError``: missing or mismatched evidence
+    is never treated as feasible.
+    """
+    mem: Dict[JoinKey, bool] = {}
     for m in mem_rows:
-        key = (str(m["trace_id"]), str(m["arm"]), int(m["H"]))
+        if str(m.get("arm")) not in ARMS:
+            raise C.ContractError(f"invalid arm in memory row: {m.get('arm')!r}")
+        key = join_key(m, "memory")
         inc = float(m[f"peak_{use}_gib"]) - float(m[f"baseline_{use}_gib"])
         ok = inc <= budget_gib and not m.get("device_oom_bool", False)
-        out[key] = out.get(key, True) and ok
+        mem[key] = mem.get(key, True) and ok
+    out: Dict[CellKey, bool] = {}
+    identity: Dict[CellKey, JoinKey] = {}
+    for r in usable(latency_rows):
+        key = join_key(r, "latency")
+        cell = (key[2], key[4], key[5])
+        if identity.setdefault(cell, key) != key:
+            raise C.ContractError(f"latency rows for cell {cell!r} mix identities {identity[cell]!r} and {key!r}")
+        if key not in mem:
+            raise C.ContractError(f"missing isolated memory record for latency key {key!r}")
+        out[cell] = mem[key]
     return out
 
 
@@ -250,7 +295,10 @@ def evaluate_policies(policies: Sequence[Policy], cells: Mapping[CellKey, Cell],
         regrets, saved_vs, violations, n = [], [], 0, 0
         for tid, H in traces_H:
             meas = {a: cells[(tid, a, H)].T_ms for a in ARMS if (tid, a, H) in cells}
-            feas = {a: feasible.get((tid, a, H), True) and a in meas for a in ARMS}
+            missing = [a for a in meas if (tid, a, H) not in feasible]
+            if missing:
+                raise C.ContractError(f"no measured feasibility for {tid!r} H={H} arm(s) {missing}")
+            feas = {a: a in meas and feasible[(tid, a, H)] for a in ARMS}
             feas_arms = [a for a in ARMS if feas[a]]
             if not feas_arms:
                 continue
@@ -381,7 +429,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     else:
         mem_rows = load_rows(args.memory)
         cells = aggregate(rows, args.time_col)
-        feas = measured_feasibility(mem_rows, args.budget_gib)
+        feas = measured_feasibility(rows, mem_rows, args.budget_gib)
         source = load_model(args.source)
         adapted = load_model(args.adapted)
         B, nz = args.budget_gib, args.noise_seg_ms

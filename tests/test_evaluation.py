@@ -91,6 +91,10 @@ TGT = AdaptedCostModel(SRC, {"init_compact": 1.5, "init_masked": 1.2, "step_comp
                        {"init_compact": 0.05, "init_masked": 0.0, "step_compact": 0.02, "step_masked": 0.01})
 
 
+def _ident(name):
+    return {"env_id": f"env_{name}", "resource_id": f"res_{name}"}
+
+
 def _write_results(tmp_path, doc, model, name, noise=0.002, pairs=3):
     rng = np.random.default_rng(len(name))
     rows, mem = [], []
@@ -102,12 +106,14 @@ def _write_results(tmp_path, doc, model, name, noise=0.002, pairs=3):
                     init = model.init_ms(arm, wl)
                     tot = init + sum(model.step_ms(arm, wl, t) for t in range(1, H + 1))
                     f = 1 + noise * rng.standard_normal()
-                    rows.append({"trace_id": e["trace_id"], "trace_sha256": e["trace_sha256"], "split": e["split"],
-                                 "arm": arm, "H": H, "pair_idx": p, "feasible": True, "has_nan_inf": False,
-                                 "t_init_maint_total_ms": init * f, "t_segment_host_wall_ms": tot * f})
+                    rows.append({**_ident(name), "run_id": f"{name}_run0", "trace_id": e["trace_id"],
+                             "trace_sha256": e["trace_sha256"], "split": e["split"],
+                             "arm": arm, "H": H, "pair_idx": p, "feasible": True, "has_nan_inf": False,
+                             "t_init_maint_total_ms": init * f, "t_segment_host_wall_ms": tot * f})
             for arm in ("compact", "masked"):
                 from cost_controller import predict_peak_mem_gib
-                mem.append({"trace_id": e["trace_id"], "arm": arm, "H": H, "baseline_alloc_gib": 0.01,
+                mem.append({**_ident(name), "trace_id": e["trace_id"], "trace_sha256": e["trace_sha256"],
+                            "arm": arm, "H": H, "baseline_alloc_gib": 0.01,
                             "peak_alloc_gib": 0.01 + predict_peak_mem_gib(arm, wl), "device_oom_bool": False})
     rp, mp = tmp_path / f"{name}.csv", tmp_path / f"{name}_mem.csv"
     E.write_rows(rp, rows)
@@ -165,3 +171,77 @@ def test_amortization_formula():
     assert a["mean_saved_s"] == pytest.approx(0.05) and a["N_amort"] == pytest.approx(200.0)
     a = E.amortization(dec, "b", "p", {"p": 10.0, "b": 0.0})
     assert a["N_amort"] == float("inf")
+
+
+# ------------------------------------------------- memory-evidence join (spec 2.5 N:1 on full key)
+def _lat(tid="t0", sha="a" * 64, arm="compact", H=1, env="env", res="res", **kw):
+    return {"env_id": env, "resource_id": res, "trace_id": tid, "trace_sha256": sha, "arm": arm, "H": H,
+            "pair_idx": 0, "feasible": True, "has_nan_inf": False, **kw}
+
+
+def _mem(tid="t0", sha="a" * 64, arm="compact", H=1, env="env", res="res", peak=0.1, oom=False):
+    return {"env_id": env, "resource_id": res, "trace_id": tid, "trace_sha256": sha, "arm": arm, "H": H,
+            "baseline_alloc_gib": 0.0, "peak_alloc_gib": peak, "device_oom_bool": oom}
+
+
+def test_feasibility_joins_on_full_key_and_is_conservative():
+    lat = [_lat(arm=a) for a in ("compact", "masked")]
+    mem = [_mem(arm="compact", peak=0.1), _mem(arm="compact", peak=0.5), _mem(arm="masked", peak=0.1)]
+    assert E.measured_feasibility(lat, mem, budget_gib=0.3) == {("t0", "compact", 1): False,
+                                                               ("t0", "masked", 1): True}
+
+
+_MEM_KW = {"env_id": "env", "resource_id": "res", "trace_sha256": "sha"}
+
+
+@pytest.mark.parametrize("field, value", [("env_id", "other_env"), ("resource_id", "other_res"),
+                                          ("trace_sha256", "b" * 64)])
+def test_feasibility_rejects_wrong_identity_memory(field, value):
+    with pytest.raises(C.ContractError, match="missing isolated memory"):
+        E.measured_feasibility([_lat()], [_mem(**{_MEM_KW[field]: value})], 0.3)
+
+
+def test_feasibility_rejects_missing_evidence_and_missing_columns():
+    with pytest.raises(C.ContractError, match="missing isolated memory"):
+        E.measured_feasibility([_lat()], [], 0.3)
+    bad = _mem()
+    del bad["env_id"]
+    with pytest.raises(C.ContractError, match="join column"):
+        E.measured_feasibility([_lat()], [bad], 0.3)
+    with pytest.raises(C.ContractError, match="mix identities"):
+        E.measured_feasibility([_lat(), _lat(env="env2")], [_mem(), _mem(env="env2")], 0.3)
+
+
+def test_evaluate_policies_rejects_cells_without_feasibility():
+    doc = {"entries": [{"trace_id": "t0", "split": "held_out"}]}
+    cells = {("t0", a, 1): E.Cell(1.0, 0.1, 1) for a in ("compact", "masked")}
+    with pytest.raises(C.ContractError, match="no measured feasibility"):
+        E.evaluate_policies([E.fixed_policy("compact")], cells, doc, {}, "held_out")
+
+
+def test_evaluate_cli_rejects_wrong_identity_memory(tmp_path):
+    mpath, doc = _manifest(tmp_path)
+    r, _ = _write_results(tmp_path, doc, TGT, "r3090")
+    _, mem_other = _write_results(tmp_path, doc, TGT, "r5070")  # same traces, other env/resource
+    (tmp_path / "m.json").write_text("{}")
+    with pytest.raises(C.ContractError, match="missing isolated memory"):
+        E.main(["evaluate", "--results", str(r), "--memory", str(mem_other), "--manifest", str(mpath),
+                "--source", str(tmp_path / "m.json"), "--adapted", str(tmp_path / "m.json"),
+                "--budget-gib", "0.3", "--c-cal-s", "1", "--out-dir", str(tmp_path / "e")])
+
+
+# ------------------------------------------------------------- paired differences across runs
+def test_paired_differences_keep_repeated_runs_apart():
+    rows = []
+    for run, delta in (("run_a", 4.0), ("run_b", 6.0)):
+        rows += [_lat(arm="compact", run_id=run, t_segment_host_wall_ms=10.0),
+                 _lat(arm="masked", run_id=run, t_segment_host_wall_ms=10.0 + delta)]
+    assert sorted(E.paired_differences(rows, "t0", 1).tolist()) == [4.0, 6.0]
+
+
+def test_paired_differences_reject_duplicates():
+    rows = [_lat(arm="compact", run_id="r", t_segment_host_wall_ms=1.0),
+            _lat(arm="compact", run_id="r", t_segment_host_wall_ms=2.0),
+            _lat(arm="masked", run_id="r", t_segment_host_wall_ms=3.0)]
+    with pytest.raises(C.ContractError, match="duplicate latency row"):
+        E.paired_differences(rows, "t0", 1)
