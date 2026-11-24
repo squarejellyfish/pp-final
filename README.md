@@ -18,6 +18,16 @@ We build a deterministic replay harness aligned to **`Qwen/Qwen3-8B`** (`H_q=32,
 - [`docs/architecture-spec-v1.2.md`](docs/architecture-spec-v1.2.md) — Master technical specification (v1.2): primary literature audit, module contracts, 4-coordinate & two-stage page-table addressing rules, FlashInfer API contract, 9 blocking pilot fixtures, cost/memory model, statistical rules, `6.75 + 1.25 = 8.00` GPU-hour budget, and multi-GPU scaling protocol.
 - [`docs/proposal.md`](docs/proposal.md) — Original project proposal summary.
 
+## Impl-A GPU Runtime (Status & Quickstart)
+
+Implemented: `attn_common`, `layout_compact`, `layout_masked`, `bench_runner` (paired latency, isolated-subprocess memory, `torchrun` scaling, STREAM, profiling), `result_export`; see [`docs/impl-a-runtime.md`](docs/impl-a-runtime.md) for the design, timing boundaries, the Impl-B trace npz layout (accepted, D3 closed), and pilot findings F1–F6, pending decisions D1–D2 (including a FlashInfer 0.7.5.post1 `packed_custom_mask` bug and a host-device sync inside `plan(custom_mask=...)`).
+
+```bash
+bash scripts/setup_env.sh && source scripts/env.sh       # pinned torch 2.11.0+cu128 / flashinfer 0.7.5.post1
+pytest -v tests/test_gpu_adapters.py --device cuda:0     # Impl-A GPU self-check (9 pilot cases, fp16+bf16)
+bash scripts/run_e0.sh --out-dir results_raw/E0          # E0 pilot: gates P1-P4 + core GPU-hour forecast
+```
+
 ## Repository Layout (Target)
 
 ```text
@@ -54,7 +64,18 @@ All teammates have confirmed roles and OpenReview accounts; `Impl-A` and `Impl-B
 ## Blocking Pilot Gate (`E0` — Target Nov 24)
 
 Do not launch `E1–E5` sweeps until all four gates pass:
-1. `pytest -v tests/test_pilot_equivalence.py --fixture fixtures/pilot_tiny_v1.npz --device cuda:0` passes all 9 fixtures (including both deliberate fault-injection tests failing as designed).
+1. `pytest -v tests/test_pilot_equivalence.py --fixture fixtures/pilot_tiny_v1.npz --device cuda:0` passes all 9 fixtures (including both deliberate fault-injection tests failing as designed). **Passed 2026-11-24 on a local RTX 4090 (18/18 bf16+fp16 prefixes); CSIE 4090 re-run and peer sign-off on goldens still pending.**
 2. Boolean `custom_mask` passes on reference RTX 4090 (pre-packed `packed_custom_mask` enabled only if it passes `unequal_batch_non_mult8_ragged_dst`).
 3. Isolated subprocess peak memory (`memory_isolated.csv`) fits target VRAM with `>= 15%` headroom and logs `scratch_planes_coexist_bool`.
 4. Extrapolated core (`E0–E4`) runtime forecast is **`<= 6.75` GPU-hours** (preserving the `1.25` GPU-hour `E5` reserve inside the **`8.00` GPU-hour hard cap**, billing every active GPU).
+
+## Impl-B Oracle, Traces & Controller (Status & Quickstart)
+
+Implemented (CPU only, zero shared code with Impl-A): `trace_io`, `cpu_oracle`, `trace_gen` (+ manifest plan and real-capture converter), `fixtures/pilot_tiny_v1.npz` (9 Gate-P1 cases × {bf16, fp16} with `o_ref`), `cost_controller` (3 mandatory regressions, low-rank adaptation with rank check), and `evaluation` (bootstrap crossover classes, regret, amortization). See [`docs/impl-b.md`](docs/impl-b.md) for the frozen step semantics, the D3 answer, fixture contents and open items.
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements-cpu.txt
+.venv/bin/pytest -q tests                                   # CPU suites (GPU suites skip without CUDA)
+python src/trace_gen.py pilot                               # regenerate fixtures/pilot_tiny_v1.npz
+python src/trace_gen.py manifest --out-dir traces_generated/manifest_v1 --oracle small
+```

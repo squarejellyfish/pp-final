@@ -1,0 +1,4 @@
+# Impl-B CPU stack (oracle, traces, controller, statistics). No torch / CUDA needed.
+numpy>=2.0
+scipy>=1.11
+pytest>=8.0
