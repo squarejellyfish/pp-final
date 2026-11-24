@@ -10,7 +10,11 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-import torch
+
+# GPU-only module: skip at collection (before any torch / FlashInfer import) on the documented
+# CPU-only install (requirements-cpu.txt), instead of failing with an import error.
+torch = pytest.importorskip("torch")
+pytest.importorskip("flashinfer")
 
 import contracts as C
 import impl_a_fixtures as F
@@ -352,3 +356,36 @@ def test_npz_roundtrip_through_pilot_equivalence(tmp_path, device):
     reports = [check_case(path, c, device) for c in cases]
     assert any(r.get("fault_rope_detected") for r in reports)
     assert any(r.get("fault_gqa_strided_detected") for r in reports)
+
+
+def _bench_latency(npz, prefix, out_dir, device, *extra):
+    import subprocess
+    import sys
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    cmd = [sys.executable, str(root / "src" / "bench_runner.py"), "latency", "--trace-npz", str(npz),
+           "--trace-prefix", prefix, "--device", str(device), "--exp-id", "E0", "--out-dir", str(out_dir),
+           "--pairs", "1", "--max-pairs", "1", "--warmup", "1", "--H-grid", "1,2", *extra]
+    return subprocess.run(cmd, capture_output=True, text=True)
+
+
+@pytest.mark.parametrize("corrupt", ["o_ref", "drop_o_ref"])
+def test_bench_rejects_oracle_disagreement_before_timed_trials(tmp_path, device, corrupt):
+    """Both arms agree with each other, but not with o_ref -> no timed trials (and no results.csv)."""
+    from pathlib import Path
+    prefix = "partial_last_page.bf16/"
+    fx = Path(__file__).resolve().parents[1] / "fixtures" / "pilot_tiny_v1.npz"
+    with np.load(fx, allow_pickle=False) as z:
+        arrays = {k: z[k] for k in z.files if k.startswith(prefix)}
+    extra = ()
+    if corrupt == "o_ref":
+        arrays[prefix + "o_ref"] = arrays[prefix + "o_ref"] + 0.1  # outside o_ref's content hash
+    else:
+        del arrays[prefix + "o_ref"]
+        extra = ("--require-oracle",)
+    npz = tmp_path / "t.npz"
+    np.savez(npz, cases=np.array([prefix]), **arrays)
+    r = _bench_latency(npz, prefix, tmp_path / "out", device, *extra)
+    assert r.returncode != 0
+    assert ("oracle validation failed" if corrupt == "o_ref" else "--require-oracle") in r.stdout + r.stderr
+    assert not list((tmp_path / "out").glob("*/results.csv"))

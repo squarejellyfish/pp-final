@@ -65,7 +65,8 @@ def add_trace_args(ap: argparse.ArgumentParser) -> None:
     g.add_argument("--obs-order", default="append_before_query", choices=list(C.ALLOWED_OBS_ORDERS))
     g.add_argument("--seed", type=int, default=20261122)
     g.add_argument("--max-steps", type=int, default=64)
-    g.add_argument("--split", default="dev", choices=list(C.ALLOWED_SPLITS))
+    g.add_argument("--split", default="dev", choices=list(C.ALLOWED_SPLITS),
+                   help="split of a synthetic trace; --trace-npz traces use the split recorded in the file")
 
 
 def add_arm_args(ap: argparse.ArgumentParser) -> None:
@@ -94,7 +95,7 @@ def trace_cfg_from_args(a) -> Dict[str, object]:
 
 def build_trace(a, device, shard=None) -> ReplayTrace:
     if a.trace_npz:
-        tr = load_npz_trace(a.trace_npz, prefix=a.trace_prefix, device=device, split=a.split)
+        tr = load_npz_trace(a.trace_npz, prefix=a.trace_prefix, device=device)
     else:
         tr = make_synthetic_trace(trace_cfg_from_args(a), device=device, shard=shard)
     return tr
@@ -255,12 +256,24 @@ def cmd_latency(a) -> int:
         del x
     val: Dict[str, object] = {"has_nan_inf": {k: bool(not np.isfinite(v).all()) for k, v in outs.items()}}
     errs = {arm: (float("nan"), float("nan")) for arm in arms}
+    rtol, atol = C.tolerances_for_dtype(tr.dtype)
     if tr.o_ref is not None:
+        ref = tr.o_ref[:H_max]
         for arm in arms:
-            errs[arm] = err_stats(outs[arm], tr.o_ref[:H_max], tr.dtype)
+            errs[arm] = err_stats(outs[arm], ref, tr.dtype)
         val["vs_oracle"] = errs
+        # Each arm must agree with the independent oracle on its own: cross-path agreement alone
+        # would let two equally wrong finite outputs through to the timed trials.
+        val["oracle_ok"] = {arm: bool(np.isfinite(outs[arm]).all()
+                                      and np.allclose(outs[arm], ref, rtol=rtol, atol=atol)) for arm in arms}
+        if not all(val["oracle_ok"].values()) and not a.allow_mismatch:
+            raise SystemExit(f"oracle validation failed (rtol={rtol}, atol={atol}): {val}")
+    else:
+        val["vs_oracle"] = "unavailable"
+        if getattr(a, "require_oracle", False) and not a.allow_mismatch:
+            raise SystemExit("--require-oracle: trace carries no o_ref; refusing to run timed trials")
+        print("[latency] WARNING: trace has no o_ref; only cross-path agreement is checked", flush=True)
     if len(arms) == 2:
-        rtol, atol = C.tolerances_for_dtype(tr.dtype)
         a0, a1 = outs[arms[0]], outs[arms[1]]
         val["cross_path_max_abs"] = float(np.abs(a0 - a1).max())
         val["cross_path_ok"] = bool(np.allclose(a0, a1, rtol=rtol, atol=atol))
@@ -661,7 +674,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--warmup", type=int, default=5)
     p.add_argument("--timing", default="components", choices=["components", "wall_only"])
     p.add_argument("--validate-arms", action="store_true", help="run arm invariant checks in the validation pass")
-    p.add_argument("--allow-mismatch", action="store_true")
+    p.add_argument("--allow-mismatch", action="store_true",
+                   help="continue past failed oracle / cross-path / NaN checks (debugging only)")
+    p.add_argument("--require-oracle", action="store_true",
+                   help="fail before timed trials if the trace carries no Impl-B o_ref")
     p.set_defaults(func=cmd_latency)
 
     p = sub.add_parser("memory", help="isolated-subprocess peak memory (memory_isolated.csv)")

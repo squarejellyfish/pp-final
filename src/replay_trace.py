@@ -200,57 +200,57 @@ def _ragged(arr: np.ndarray, indptr: np.ndarray) -> List[np.ndarray]:
 
 
 def load_npz_trace(path: str | Path, prefix: str = "", device: str | torch.device = "cpu",
-                   split: str = "dev") -> ReplayTrace:
-    """Load one trace from an npz file using the key layout in docs/impl-a-runtime.md.
+                   split: Optional[str] = None) -> ReplayTrace:
+    """Load one frozen trace from an npz file using the key layout in docs/impl-a-runtime.md.
 
     ``prefix`` selects one case inside a multi-case fixture file (e.g.
-    ``"manual_zero_qk_0to5/"`` inside ``pilot_tiny_v1.npz``).
+    ``"manual_zero_qk_0to5.bf16/"`` inside ``pilot_tiny_v1.npz``).
+
+    The handoff goes through Impl-B's authoritative validator, ``trace_io.read_trace``: the
+    semantic checks run and the recorded content hash (``meta_json.trace_sha256``) is recomputed
+    from the stored arrays, so a trace edited after hashing is rejected before it reaches the
+    GPU.  A trace without a recorded content hash is rejected too, because its rows could not be
+    joined to the manifest.  ``split``, if given, must equal the split recorded in the trace.
     """
+    import trace_io  # CPU-only (NumPy); imported lazily so Impl-A modules load without it
+
     path = Path(path)
-    z = np.load(path, allow_pickle=False)
+    vt = trace_io.read_trace(path, prefix=prefix, validate=True)
+    meta = dict(vt.meta)
+    if not meta.get("trace_sha256"):
+        raise C.ContractError(f"{path}:{prefix}: meta_json has no trace_sha256 content hash")
+    if split is not None and vt.split != split:
+        raise C.ContractError(f"{path}:{prefix}: trace split {vt.split!r} != requested {split!r}")
+    dt = torch_dtype(vt.dtype)
 
-    def g(key: str) -> np.ndarray:
-        return z[prefix + key]
+    def t(a: np.ndarray) -> torch.Tensor:
+        return torch.from_numpy(np.ascontiguousarray(a)).to(dt).to(device)
 
-    meta = json.loads(str(g("meta_json")))
-    dt = torch_dtype(meta["dtype"])
-    L_orig = [int(x) for x in g("L_orig")]
-    n_events = int(meta["num_events"])
-    events = []
-    for e in range(n_events):
-        events.append(EvictionEvent(
-            after_step=int(g(f"ev{e}_after_step")),
-            survivor_token_ids=_ragged(g(f"ev{e}_surv_token_ids"), g(f"ev{e}_surv_indptr")),
-        ))
-
-    def t(key: str) -> torch.Tensor:
-        return torch.from_numpy(np.ascontiguousarray(g(key))).to(dt).to(device)
-
-    sha = hashlib.sha256(path.read_bytes()).hexdigest()
-    o_ref_key = prefix + "o_ref"
     tr = ReplayTrace(
-        trace_id=str(meta.get("trace_id", path.stem + ("_" + prefix.strip("/") if prefix else ""))),
-        trace_sha256=str(meta.get("trace_sha256", sha)),
-        split=str(meta.get("split", split)),
-        dtype=str(meta["dtype"]),
-        page_size=int(meta["page_size"]),
-        num_qo_heads=int(meta["num_qo_heads"]),
-        num_kv_heads=int(meta["num_kv_heads"]),
-        head_dim=int(meta["head_dim"]),
-        observation_order=str(meta["observation_order"]),
-        L_orig=L_orig,
-        k_init=t("k_init"),
-        v_init=t("v_init"),
-        logical_pos_init=np.asarray(g("logical_pos_init"), dtype=np.int32),
-        init_page_ids=np.asarray(g("init_page_ids"), dtype=np.int32),
-        q=t("q"),
-        k_app=t("k_app"),
-        v_app=t("v_app"),
-        q_logical_pos=np.asarray(g("q_logical_pos"), dtype=np.int32),
-        app_logical_pos=np.asarray(g("app_logical_pos"), dtype=np.int32),
-        events=events,
+        trace_id=vt.trace_id,
+        trace_sha256=str(meta["trace_sha256"]),
+        split=vt.split,
+        dtype=vt.dtype,
+        page_size=vt.page_size,
+        num_qo_heads=vt.num_qo_heads,
+        num_kv_heads=vt.num_kv_heads,
+        head_dim=vt.head_dim,
+        observation_order=vt.observation_order,
+        L_orig=[int(x) for x in vt.L_orig],
+        k_init=t(vt.k_init),
+        v_init=t(vt.v_init),
+        logical_pos_init=np.asarray(vt.logical_pos_init, dtype=np.int32),
+        init_page_ids=np.asarray(vt.init_page_ids, dtype=np.int32),
+        q=t(vt.q),
+        k_app=t(vt.k_app),
+        v_app=t(vt.v_app),
+        q_logical_pos=np.asarray(vt.q_logical_pos, dtype=np.int32),
+        app_logical_pos=np.asarray(vt.app_logical_pos, dtype=np.int32),
+        events=[EvictionEvent(after_step=int(ev.after_step),
+                              survivor_token_ids=[np.asarray(s, dtype=np.int32) for s in ev.survivor_token_ids])
+                for ev in vt.events],
         meta=meta,
-        o_ref=np.asarray(z[o_ref_key], dtype=np.float64) if o_ref_key in z.files else None,
+        o_ref=vt.o_ref,
     )
     tr.validate()
     return tr
@@ -283,6 +283,14 @@ def save_npz_trace(tr: ReplayTrace, path: str | Path, prefix: str = "",
         ids = [np.asarray(s, dtype=np.int32) for s in ev.survivor_token_ids]
         out[f"ev{e}_surv_token_ids"] = np.concatenate(ids) if ids else np.zeros(0, np.int32)
         out[f"ev{e}_surv_indptr"] = np.concatenate([[0], np.cumsum([len(s) for s in ids])]).astype(np.int32)
+    import trace_io
+
+    hashed = {k: out[k] for k in trace_io.INPUT_KEYS}
+    hashed.update({k: v for k, v in out.items() if k.startswith("ev")})
+    hashed.update(observation_order=np.asarray(tr.observation_order),
+                  page_size=np.asarray(tr.page_size, dtype=np.int32), dtype=np.asarray(tr.dtype))
+    meta["trace_sha256"] = trace_io.content_sha256(hashed)
+    out["meta_json"] = np.array(json.dumps(meta, sort_keys=True))
     if tr.o_ref is not None:
         out["o_ref"] = tr.o_ref
     if extra:
