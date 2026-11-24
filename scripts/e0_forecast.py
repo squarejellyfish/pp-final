@@ -101,6 +101,9 @@ def main() -> int:
                         "target_slowdown": a.target_slowdown, "E3_source": "ledger" if scale_hr > 0 else "estimate"},
     }
     print(json.dumps(out, indent=2))
+    if not out["gate_P4_pass"]:
+        print(f"GATE P4 FAIL: core forecast {core:.4f} GPU-h > cap {C.CORE_BUDGET_CAP_GPU_HR} GPU-h", file=sys.stderr)
+        return 3
     return 0
 
 
