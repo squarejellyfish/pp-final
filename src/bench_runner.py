@@ -75,6 +75,10 @@ def add_arm_args(ap: argparse.ArgumentParser) -> None:
     g.add_argument("--dst-page-order", default="consecutive", choices=["consecutive", "permuted"])
     g.add_argument("--mask-format", default="bool", choices=["bool", "packed_native", "packed_compat", "packed_nosync"])
     g.add_argument("--workspace-mib", type=int, default=DEFAULT_WORKSPACE_BYTES // 2**20)
+    g.add_argument("--layers-per-plan", type=int, default=C.DEFAULT_LAYERS_PER_PLAN,
+                   help="Decision D2: layers amortized per plan() call in latency/scale/profile (36 = Qwen3-8B; 1 = F4 diagnostic; memory is always 1)")
+    g.add_argument("--l2-flush-mib", type=float, default=C.DEFAULT_L2_FLUSH_MIB,
+                   help="Target KV pool ring working-set MiB when layers-per-plan > 1 so small cells stream from DRAM (>72 MiB RTX 4090 L2)")
 
 
 def add_run_args(ap: argparse.ArgumentParser, exp_default: str) -> None:
@@ -127,8 +131,11 @@ def make_attention(tr: ReplayTrace, device, workspace_mib: int, fault=None) -> P
 
 
 def make_arm(name: str, tr: ReplayTrace, attn: PagedAttention, H: int, a, timer: Optional[SegmentTimer] = None,
-             validate: bool = False) -> ReplayArm:
-    kw = dict(timer=timer, validate=validate, poison="zero")
+             validate: bool = False, layers_per_plan: Optional[int] = None,
+             l2_flush_mib: Optional[float] = None) -> ReplayArm:
+    lpp = int(getattr(a, "layers_per_plan", 1) if layers_per_plan is None else layers_per_plan)
+    l2 = float(getattr(a, "l2_flush_mib", 0.0) if l2_flush_mib is None else l2_flush_mib)
+    kw = dict(timer=timer, validate=validate, poison="zero", layers_per_plan=lpp, l2_flush_mib=l2)
     if name == "compact":
         return CompactArm(tr, attn, H, gather_mode=a.gather_mode, dst_page_order=a.dst_page_order, **kw)
     return MaskedArm(tr, attn, H, mask_format=a.mask_format, **kw)
@@ -232,7 +239,8 @@ def cmd_latency(a) -> int:
     desc = trace_descr(tr)
     budget = a.M_budget_gib if a.M_budget_gib is not None else default_budget_gib(device, a.nominal_vram_gib)
     print(f"[latency] run_id={run_id} trace={tr.trace_id} B={tr.B} L={desc['L_orig_max']} r={desc['r']} "
-          f"H_grid={H_grid} arms={arms} M_budget={budget:.4f} GiB", flush=True)
+          f"H_grid={H_grid} arms={arms} layers_per_plan={a.layers_per_plan} l2_flush_mib={a.l2_flush_mib:g} "
+          f"M_budget={budget:.4f} GiB", flush=True)
 
     # 1. Warm-up (JIT / allocator / clocks); untimed.
     t_w = time.perf_counter()
@@ -242,15 +250,20 @@ def cmd_latency(a) -> int:
     torch.cuda.synchronize(device)
     warmup_s = time.perf_counter() - t_w
 
-    # 2. Dispatched kernel names (one profiled, untimed run per arm).
+    # 2. Dispatched kernel names (one profiled, untimed run per arm; L=1 dispatches identical kernels).
     kernels: Dict[str, List[str]] = {}
     for arm in arms:
-        names = capture_kernel_names(lambda: run_segment(make_arm(arm, tr, attn[arm], H_max, a)), device)
+        names = capture_kernel_names(
+            lambda: run_segment(make_arm(arm, tr, attn[arm], H_max, a, layers_per_plan=1, l2_flush_mib=0.0)),
+            device,
+        )
         kernels[arm] = names
     # 3. Validation pass: cross-path agreement (+ Impl-B oracle when the trace carries o_ref).
     outs = {}
+    ring_sizes: Dict[str, int] = {}
     for arm in arms:
         x = make_arm(arm, tr, attn[arm], H_max, a, validate=a.validate_arms)
+        ring_sizes[arm] = x.pool_ring_size
         run_segment(x)
         outs[arm] = x.out.double().cpu().numpy()
         del x
@@ -290,7 +303,8 @@ def cmd_latency(a) -> int:
     rows: List[C.LatencyRow] = []
     walls: Dict[Tuple[str, int], List[float]] = {}
     horizon_runs = [(H_max, H_grid)] if a.horizon_mode == "nested_prefix" else [(h, [h]) for h in H_grid]
-    timing_scope = "per_segment_nested_prefix" if a.horizon_mode == "nested_prefix" else "per_segment"
+    base_scope = "per_segment_nested_prefix" if a.horizon_mode == "nested_prefix" else "per_segment"
+    timing_scope = base_scope if a.layers_per_plan == 1 else f"{base_scope}_L{a.layers_per_plan}"
     pair = 0
     target = a.pairs
     while True:
@@ -341,6 +355,7 @@ def cmd_latency(a) -> int:
         "run_id": run_id, "kind": "latency", "env_id": env_id, "resource_id": resource_id, "trace_id": tr.trace_id,
         "trace_sha256": tr.trace_sha256, "trace_meta": {k: v for k, v in tr.meta.items() if k != "generator_cfg"},
         "generator_cfg": tr.meta.get("generator_cfg"), "args": vars(a), "pairs": pair, "warmup_s": warmup_s,
+        "layers_per_plan": a.layers_per_plan, "l2_flush_mib": a.l2_flush_mib, "pool_ring_size": ring_sizes,
         "validation": val, "kernels_all": kernels, "predicted_peak_gib": {k: v / GIB for k, v in peak_pred.items()},
         "M_budget_gib": budget, "budget_definition_detail": BUDGET_DEFINITION_DETAIL,
         "foreign_processes": tel.foreign_processes(),
@@ -373,6 +388,9 @@ def cmd_memory(a) -> int:
     arms = [x for x in a.arms.split(",") if x]
     budget = a.M_budget_gib if a.M_budget_gib is not None else default_budget_gib(device, a.nominal_vram_gib)
     child_args = {k: v for k, v in vars(a).items() if k not in ("func",)}
+    # Isolated memory always measures single-layer VRAM against the per-layer M_budget_gib.
+    child_args["layers_per_plan"] = 1
+    child_args["l2_flush_mib"] = 0.0
     rows: List[C.IsolatedMemoryRow] = []
     side = (out / "memory_details.jsonl").open("a")
     for H in H_grid:
@@ -432,7 +450,7 @@ def cmd_memory_child(a) -> int:
         base_alloc = torch.cuda.memory_allocated(device) - staging
         base_res = torch.cuda.memory_reserved(device)
         res["workspace_gib"] = attn.workspace.numel() / GIB
-        arm = make_arm(cfg.arm, tr, attn, cfg.H, cfg)
+        arm = make_arm(cfg.arm, tr, attn, cfg.H, cfg, layers_per_plan=1, l2_flush_mib=0.0)
         tr.release_init_payload()  # drop the token-ordered staging copy: only the arm's pools remain
         gc.collect()
         torch.cuda.synchronize(device)
@@ -559,7 +577,8 @@ def cmd_scale(a) -> int:
                     git_sha=RX.git_sha(), gpu_name=props.name, sm_arch=f"sm_{props.major}{props.minor}",
                     num_resources_P=P, backend="flashinfer_fa2", kernel_names_dispatched="",
                     trace_id=f"{full_trace_id}_{a.mode}_P{P}", trace_sha256=tr.trace_sha256, split=tr.split,
-                    timing_scope=f"slowest_rank_{a.mode}_scaling", B=B_tot, L_orig_max=a.L, r=a.r,
+                    timing_scope=(f"slowest_rank_{a.mode}_scaling" if a.layers_per_plan == 1
+                                  else f"slowest_rank_{a.mode}_scaling_L{a.layers_per_plan}"), B=B_tot, L_orig_max=a.L, r=a.r,
                     pattern=a.pattern, H=a.H, M_budget_gib=float("nan"), budget_definition="not_applicable",
                     arm=arm, pair_idx=rep, arm_order=f"{order[0]}_first", feasible=True,
                     budget_rejection_type="none", **components_to_columns(slow["comps"]),

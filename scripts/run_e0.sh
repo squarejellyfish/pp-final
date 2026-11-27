@@ -7,15 +7,16 @@
 # Exit status: nonzero if any gate fails.  P1/P2 failures (including a missing Impl-B fixture)
 # abort immediately; P3 and P4 are both evaluated and reported, then the script exits 1 if
 # either failed.
-#   bash scripts/run_e0.sh [--device cuda:0] [--out-dir results_raw/E0] [--dtype bfloat16] [--quick]
+#   bash scripts/run_e0.sh [--device cuda:0] [--out-dir results_raw/E0] [--dtype bfloat16] [--layers-per-plan 36] [--quick]
 #
 # --quick: R=3 pairs, H<=16, small corners (plumbing check only; never use for the gate decision).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$ROOT/scripts/env.sh"
-DEVICE=cuda:0; OUT="$ROOT/results_raw/E0"; DTYPE=bfloat16; QUICK=0
+DEVICE=cuda:0; OUT="$ROOT/results_raw/E0"; DTYPE=bfloat16; LAYERS=36; QUICK=0
 while [ $# -gt 0 ]; do case "$1" in
   --device) DEVICE="$2"; shift 2;; --out-dir) OUT="$2"; shift 2;; --dtype) DTYPE="$2"; shift 2;;
+  --layers-per-plan) LAYERS="$2"; shift 2;;
   --quick) QUICK=1; shift;; *) echo "unknown arg $1"; exit 2;; esac; done
 mkdir -p "$OUT"
 BR=(python "$ROOT/src/bench_runner.py")
@@ -30,9 +31,9 @@ echo "== P1/P2: Impl-B fixture";  python -m pytest -q -rs "$ROOT/tests/test_pilo
 echo "== STREAM D2D";             "${BR[@]}" stream --device "$DEVICE" --exp-id E0 --out-dir "$OUT" | grep gbps
 for c in "${CORNERS[@]}"; do
   set -- $c
-  echo "== corner B=$1 L=$2: paired latency"
+  echo "== corner B=$1 L=$2: paired latency (layers_per_plan=$LAYERS)"
   "${BR[@]}" latency --device "$DEVICE" --exp-id E0 --out-dir "$OUT" --B "$1" --L "$2" --r 0.25 \
-      --pattern scattered --dtype "$DTYPE" --H-grid "$HG" "${PAIRS[@]}" | grep -E "^\s+(compact|masked)@|wrote"
+      --pattern scattered --dtype "$DTYPE" --layers-per-plan "$LAYERS" --H-grid "$HG" "${PAIRS[@]}" | grep -E "^\s+(compact|masked)@|wrote"
   echo "== corner B=$1 L=$2: isolated memory"
   "${BR[@]}" memory --device "$DEVICE" --exp-id E0 --out-dir "$OUT" --B "$1" --L "$2" --r 0.25 \
       --pattern scattered --dtype "$DTYPE" --H-grid "$HG" | grep -E "^\[memory\] (compact|masked)"

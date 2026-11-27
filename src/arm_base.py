@@ -32,6 +32,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import numpy as np
 import torch
 
+import contracts as C
 from attn_common import PagedAttention, PagedMeta, SegmentTimer, build_paged_meta
 from replay_trace import ReplayTrace
 
@@ -67,11 +68,16 @@ class ReplayArm:
     name = "base"
 
     def __init__(self, trace: ReplayTrace, attn: PagedAttention, H: int, *, poison: str = "zero",
-                 validate: bool = False, timer: Optional[SegmentTimer] = None):
+                 validate: bool = False, timer: Optional[SegmentTimer] = None,
+                 layers_per_plan: int = 1, l2_flush_mib: float = 0.0):
         if H < 1 or H > trace.max_steps:
             raise ValueError(f"H={H} outside [1, max_steps={trace.max_steps}]")
         if poison not in ALLOWED_POISON:
             raise ValueError(f"poison must be one of {ALLOWED_POISON}")
+        if int(layers_per_plan) < 1:
+            raise ValueError(f"layers_per_plan must be >= 1, got {layers_per_plan}")
+        if float(l2_flush_mib) < 0.0:
+            raise ValueError(f"l2_flush_mib must be >= 0, got {l2_flush_mib}")
         self.trace, self.attn, self.H = trace, attn, int(H)
         self.device = attn.device
         self.P = trace.page_size
@@ -81,6 +87,10 @@ class ReplayArm:
         self.poison = poison
         self.validate = validate
         self.timer = timer if timer is not None else SegmentTimer(enabled=False)
+        self.layers_per_plan = int(layers_per_plan)
+        self.l2_flush_mib = float(l2_flush_mib)
+        self.pool_ring_size = 1
+        self._pools: List[Tuple[torch.Tensor, torch.Tensor]] = []
         self.events = [i for i, ev in enumerate(trace.events) if ev.after_step < self.H]
         if not self.events:
             raise ValueError("no eviction event inside the horizon")
@@ -162,6 +172,24 @@ class ReplayArm:
             k, v = torch.empty(shape, dtype=self.dt, device=self.device), torch.empty(shape, dtype=self.dt, device=self.device)
         return k, v
 
+    def _pool_bytes(self, n_pages: int) -> int:
+        elem_bytes = torch.finfo(self.dt).bits // 8
+        return max(int(n_pages), 1) * self.P * self.Hk * self.d * 2 * elem_bytes
+
+    def _init_pool_ring(self, n_pages: int, tables: List[np.ndarray], ring_size: int) -> None:
+        """Allocate ``ring_size`` identical initial pools (untimed setup) and load payload."""
+        self.pool_ring_size = int(ring_size)
+        k0, v0 = self._new_pool(n_pages)
+        self._load_initial_payload(k0, v0, tables)
+        pools = [(k0, v0)]
+        for _ in range(1, self.pool_ring_size):
+            kc, vc = self._new_pool(n_pages)
+            kc.copy_(k0)
+            vc.copy_(v0)
+            pools.append((kc, vc))
+        self._pools = pools
+        self.k_pool, self.v_pool = pools[0]
+
     def _load_initial_payload(self, k_pool: torch.Tensor, v_pool: torch.Tensor, tables: List[np.ndarray]) -> None:
         """Copy token-ordered initial K/V into the (permuted) initial pages (untimed setup)."""
         tr = self.trace
@@ -232,11 +260,16 @@ class ReplayArm:
 
     # ---------------------------------------------------------------- per step
     def append(self, s: int) -> None:
-        """Write the step-s token of every sequence at its planned physical slot (2 kernels)."""
+        """Write the step-s token of every sequence at its planned physical slot (2 kernels/layer)."""
         with self.timer.gpu("append", s):
             idx = self._app_phys[s]
-            self.k_flat.index_copy_(0, idx, self.trace.k_app[s])
-            self.v_flat.index_copy_(0, idx, self.trace.v_app[s])
+            k_row, v_row = self.trace.k_app[s], self.trace.v_app[s]
+            pools = self._pools
+            k_ring = len(pools)
+            for layer in range(self.layers_per_plan):
+                kp, vp = pools[layer % k_ring]
+                kp.view(-1, self.Hk, self.d).index_copy_(0, idx, k_row)
+                vp.view(-1, self.Hk, self.d).index_copy_(0, idx, v_row)
         self.kv_len += 1
         self.visible += 1
 
@@ -244,7 +277,11 @@ class ReplayArm:
         n_empty = int(self.B - np.count_nonzero(self.visible))
         self.empty_query_steps += n_empty
         with self.timer.gpu("attn", s):
-            self.attn.run(self.trace.q[s], (self.k_pool, self.v_pool), self.out[s])
+            q_s, out_s = self.trace.q[s], self.out[s]
+            pools = self._pools
+            k_ring = len(pools)
+            for layer in range(self.layers_per_plan):
+                self.attn.run(q_s, pools[layer % k_ring], out_s)
 
     def _plan(self, s: int, init: bool, custom_mask=None, packed_custom_mask=None) -> PagedMeta:
         with self.timer.host("init_plan" if init else "replan", s):

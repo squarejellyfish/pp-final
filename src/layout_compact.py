@@ -41,6 +41,7 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 import torch
 
+import contracts as C
 from arm_base import Epoch, ReplayArm
 
 GATHER_MODES = ("auto", "index_select", "scatter", "scatter_coexist")
@@ -91,16 +92,22 @@ class CompactArm(ReplayArm):
             p0 = np.array([t[0] if len(t) else 0 for t in tables], dtype=np.int64)
             self._gather[e] = (mode, p0)
 
-        # Initial (pre-eviction) pool with the trace's permuted pages.
+        # Initial (pre-eviction) pool ring with the trace's permuted pages.
         ep0 = self.epochs[0]
-        self.k_pool, self.v_pool = self._new_pool(ep0.n_pool_pages)
-        self._load_initial_payload(self.k_pool, self.v_pool, ep0.page_tables)
+        e_first = self.events[0]
+        dst_n = self.epochs[self._epoch_of_event[e_first]].n_pool_pages
+        ring_size = C.compute_pool_ring_size(
+            self.layers_per_plan,
+            self._pool_bytes(dst_n),
+            int(self.l2_flush_mib * (1 << 20)),
+            peak_per_slot_bytes=self._pool_bytes(ep0.n_pool_pages) + self._pool_bytes(dst_n),
+        )
+        self._init_pool_ring(ep0.n_pool_pages, ep0.page_tables, ring_size)
         self.page_tables = ep0.page_tables
         self.cur_epoch = 0
-        # Preallocate the destination pool of the first in-horizon event.
-        e_first = self.events[0]
-        self._dst_pool: Dict[int, Tuple[torch.Tensor, torch.Tensor]] = {
-            e_first: self._new_pool(self.epochs[self._epoch_of_event[e_first]].n_pool_pages)
+        # Preallocate the destination pool ring of the first in-horizon event.
+        self._dst_pools: Dict[int, List[Tuple[torch.Tensor, torch.Tensor]]] = {
+            e_first: [self._new_pool(dst_n) for _ in range(ring_size)]
         }
         self._app_phys = self._append_phys(self.epochs)
         self._attach_append_map_updates(self.epochs)
@@ -130,39 +137,45 @@ class CompactArm(ReplayArm):
 
         mode, p0 = self._gather[e]
         self.last_gather_mode = mode
-        k_src, v_src = self.k_flat, self.v_flat
+        src_pools = self._pools
+        k_ring = len(src_pools)
         with self.timer.gpu("copy", s):
-            pool = self._dst_pool.pop(e, None)
-            if pool is None:  # repeated eviction: allocate this epoch's destination now
-                pool = self._new_pool(self.epochs[ei].n_pool_pages)
-            k_dst = pool[0].view(-1, self.Hk, self.d)
-            v_dst = pool[1].view(-1, self.Hk, self.d)
-            if mode == "index_select":
-                for b in range(self.B):
-                    o0, o1 = int(et.offsets[b]), int(et.offsets[b + 1])
-                    if o1 == o0:
-                        continue
-                    base = int(p0[b]) * P
-                    sp = src_phys[o0:o1]
-                    torch.index_select(k_src, 0, sp, out=k_dst[base : base + (o1 - o0)])
-                    torch.index_select(v_src, 0, sp, out=v_dst[base : base + (o1 - o0)])
-            elif mode == "scatter":
-                k_dst[dst_phys] = k_src[src_phys]
-                v_dst[dst_phys] = v_src[src_phys]
-            else:  # scatter_coexist
-                kt, vt = k_src[src_phys], v_src[src_phys]
-                k_dst[dst_phys] = kt
-                v_dst[dst_phys] = vt
-                del kt, vt
+            dst_pools = self._dst_pools.pop(e, None)
+            if dst_pools is None:  # repeated eviction: allocate this epoch's destination ring now
+                dst_pools = [self._new_pool(self.epochs[ei].n_pool_pages) for _ in range(k_ring)]
+            for layer in range(self.layers_per_plan):
+                c = layer % k_ring
+                k_src = src_pools[c][0].view(-1, self.Hk, self.d)
+                v_src = src_pools[c][1].view(-1, self.Hk, self.d)
+                k_dst = dst_pools[c][0].view(-1, self.Hk, self.d)
+                v_dst = dst_pools[c][1].view(-1, self.Hk, self.d)
+                if mode == "index_select":
+                    for b in range(self.B):
+                        o0, o1 = int(et.offsets[b]), int(et.offsets[b + 1])
+                        if o1 == o0:
+                            continue
+                        base = int(p0[b]) * P
+                        sp = src_phys[o0:o1]
+                        torch.index_select(k_src, 0, sp, out=k_dst[base : base + (o1 - o0)])
+                        torch.index_select(v_src, 0, sp, out=v_dst[base : base + (o1 - o0)])
+                elif mode == "scatter":
+                    k_dst[dst_phys] = k_src[src_phys]
+                    v_dst[dst_phys] = v_src[src_phys]
+                else:  # scatter_coexist
+                    kt, vt = k_src[src_phys], v_src[src_phys]
+                    k_dst[dst_phys] = kt
+                    v_dst[dst_phys] = vt
+                    del kt, vt
         if self.validate and mode == "index_select":
             exp = torch.cat([torch.arange(int(p0[b]) * P, int(p0[b]) * P + int(et.counts[b]), device=self.device)
                              for b in range(self.B)])
             if not torch.equal(exp, dst_phys):
                 raise AssertionError("compact: index_select slices disagree with translated dst_phys")
-        # Release the source pool (drops to M_KV_new in memory_allocated()).
-        del k_src, v_src
-        self.k_pool, self.v_pool = pool
-        del pool
+        # Release the source pool ring (drops to M_KV_new in memory_allocated()).
+        del src_pools, k_src, v_src, k_dst, v_dst
+        self._pools = dst_pools
+        self.k_pool, self.v_pool = dst_pools[0]
+        del dst_pools
         ep = self.epochs[ei]
         self.cur_epoch = ei
         self.page_tables = ep.page_tables

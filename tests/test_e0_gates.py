@@ -46,4 +46,6 @@ def test_forecast_under_cap_exits_zero(tmp_path):
 def test_run_e0_propagates_gate_failures():
     src = (ROOT / "scripts" / "run_e0.sh").read_text()
     assert "exit $GATE_FAIL" in src and "GATE P3 FAIL" in src and "GATE P4 FAIL" in src
-    assert subprocess.run(["bash", "-n", str(ROOT / "scripts" / "run_e0.sh")]).returncode == 0
+    assert "--layers-per-plan" in src
+    assert subprocess.run(["bash", "-n", "run_e0.sh"], cwd=ROOT / "scripts").returncode == 0
+    assert subprocess.run(["bash", "-n", "run_e3.sh"], cwd=ROOT / "scripts").returncode == 0

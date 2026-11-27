@@ -20,7 +20,7 @@ We build a deterministic replay harness aligned to **`Qwen/Qwen3-8B`** (`H_q=32,
 
 ## Impl-A GPU Runtime (Status & Quickstart)
 
-Implemented: `attn_common`, `layout_compact`, `layout_masked`, `bench_runner` (paired latency, isolated-subprocess memory, `torchrun` scaling, STREAM, profiling), `result_export`; see [`docs/impl-a-runtime.md`](docs/impl-a-runtime.md) for the design, timing boundaries, the Impl-B trace npz layout (accepted, D3 closed), and pilot findings F1–F6, pending decisions D1–D2 (including a FlashInfer 0.7.5.post1 `packed_custom_mask` bug and a host-device sync inside `plan(custom_mask=...)`).
+Implemented: `attn_common`, `layout_compact`, `layout_masked`, `bench_runner` (paired latency with `--layers-per-plan 36` + anti-L2 pool ring, isolated single-layer subprocess memory, `torchrun` scaling, STREAM, profiling), `result_export`, `scripts/capture_qwen3_traces.py`; see [`docs/impl-a-runtime.md`](docs/impl-a-runtime.md) for the design, timing boundaries, pilot findings F1–F6, and closed decisions D1–D3 (2026-11-27).
 
 ```bash
 bash scripts/setup_env.sh && source scripts/env.sh       # pinned torch 2.11.0+cu128 / flashinfer 0.7.5.post1
@@ -64,7 +64,7 @@ All teammates have confirmed roles and OpenReview accounts; `Impl-A` and `Impl-B
 ## Blocking Pilot Gate (`E0` — Target Nov 24)
 
 Do not launch `E1–E5` sweeps until all four gates pass:
-1. `pytest -v tests/test_pilot_equivalence.py --fixture fixtures/pilot_tiny_v1.npz --device cuda:0` passes all 9 fixtures (including both deliberate fault-injection tests failing as designed). **Passed 2026-11-24 on a local RTX 4090 (18/18 bf16+fp16 prefixes); CSIE 4090 re-run and peer sign-off on goldens still pending.**
+1. `pytest -v tests/test_pilot_equivalence.py --fixture fixtures/pilot_tiny_v1.npz --device cuda:0` passes all 9 fixtures (including both deliberate fault-injection tests failing as designed). **Passed 2026-11-24 on a local RTX 4090 (18/18 bf16+fp16 prefixes); golden peer sign-off completed 2026-11-27 (Architecture Lead, CPU suite pass); CSIE 4090 re-run pending.**
 2. Boolean `custom_mask` passes on reference RTX 4090 (pre-packed `packed_custom_mask` enabled only if it passes `unequal_batch_non_mult8_ragged_dst`).
 3. Isolated subprocess peak memory (`memory_isolated.csv`) fits target VRAM with `>= 15%` headroom and logs `scratch_planes_coexist_bool`.
 4. Extrapolated core (`E0–E4`) runtime forecast is **`<= 6.75` GPU-hours** (preserving the `1.25` GPU-hour `E5` reserve inside the **`8.00` GPU-hour hard cap**, billing every active GPU).

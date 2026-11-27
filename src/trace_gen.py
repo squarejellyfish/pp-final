@@ -235,7 +235,7 @@ def trace_from_capture(trace_id: str, split: str, captures: Sequence[Dict[str, n
         events=[Event(0, survs)],
         meta=dict(trace_source="qwen3_8b_real", layer_idx=layer_idx, eviction_pattern="snapkv",
                   retention_target=r, rng_seed=seed, family_id=meta.pop("family_id", f"fam_{trace_id}"),
-                  horizon_grid_H=list(HORIZON_GRID), **meta),
+                  horizon_grid_H=[h for h in HORIZON_GRID if h <= max_steps] or [max_steps], **meta),
     )
     validate_trace(tr)
     return tr

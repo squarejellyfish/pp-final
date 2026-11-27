@@ -243,6 +243,32 @@ def test_qwen3_8b_hybrid_dtype_trace_source_and_budget():
         pass
 
 
+def test_compute_pool_ring_size_anti_l2_and_vram_guard():
+    MIB = 1 << 20
+    # N=1 or l2_flush=0 always yields 1 (zero overhead for tests & isolated memory)
+    assert C.compute_pool_ring_size(1, 8 * MIB, 128 * MIB) == 1
+    assert C.compute_pool_ring_size(36, 8 * MIB, 0) == 1
+    # B=1, L=8k, r=0.25 Compact: 8 MiB active, 40 MiB peak/slot -> K=16 (128 MiB ring, 640 MiB peak)
+    assert C.compute_pool_ring_size(36, 8 * MIB, 128 * MIB, peak_per_slot_bytes=40 * MIB) == 16
+    # B=1, L=8k Masked: 32 MiB active -> K=4 (128 MiB ring)
+    assert C.compute_pool_ring_size(36, 32 * MIB, 128 * MIB, peak_per_slot_bytes=32 * MIB) == 4
+    # B=1, L=32k, r=0.5 Compact: 64 MiB active, 192 MiB peak/slot -> K=2
+    assert C.compute_pool_ring_size(36, 64 * MIB, 128 * MIB, peak_per_slot_bytes=192 * MIB) == 2
+    # Large pools (>= 128 MiB) need only K=1
+    assert C.compute_pool_ring_size(36, 128 * MIB, 128 * MIB, peak_per_slot_bytes=512 * MIB) == 1
+    assert C.compute_pool_ring_size(36, 256 * MIB, 128 * MIB, peak_per_slot_bytes=768 * MIB) == 1
+    # Ring never exceeds layers_per_plan
+    assert C.compute_pool_ring_size(4, 8 * MIB, 128 * MIB, peak_per_slot_bytes=40 * MIB) == 4
+    # Ring respects max_ring_bytes cap for small-VRAM GPUs
+    assert C.compute_pool_ring_size(36, 8 * MIB, 128 * MIB, peak_per_slot_bytes=40 * MIB, max_ring_bytes=200 * MIB) == 5
+    # Invalid layers_per_plan must fail
+    try:
+        C.compute_pool_ring_size(0, 8 * MIB, 128 * MIB)
+        raise AssertionError("Expected layers_per_plan error")
+    except C.ContractError:
+        pass
+
+
 if __name__ == "__main__":
     test_manifest_split_and_horizon_guards()
     test_n_to_1_join_and_mixed_horizon_guard()
@@ -250,4 +276,5 @@ if __name__ == "__main__":
     test_pointwise_ci_four_outcomes()
     test_budget_ledger_multi_gpu_billing()
     test_qwen3_8b_hybrid_dtype_trace_source_and_budget()
-    print("ALL CONTRACT TESTS PASSED (6/6)")
+    test_compute_pool_ring_size_anti_l2_and_vram_guard()
+    print("ALL CONTRACT TESTS PASSED (7/7)")

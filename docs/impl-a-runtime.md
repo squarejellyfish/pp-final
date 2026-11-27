@@ -259,17 +259,21 @@ Spec 1.4 calls Compact infeasible for this cell, which holds only with advanced-
 **F6 — Minor spec inconsistency.** Section 3.4 asks for partial-page residues `{1, 7, 15}`, while
 case 4 in Section 6.1 is `L_orig=37, L_kept=19` (residues 5 and 3). The self-check covers both.
 
-## 7. Pending decisions (D1–D2 open, block E1; D3 closed) and next steps
+## 7. Architecture decisions (D1–D3 closed 2026-11-27) and next steps
 
-Each item lists the current code default, so runs made before a decision stay interpretable.
+All three blocking decisions are closed by the Architecture Lead:
 
-| # | Decision | Owner | Current default in code | What changes once decided |
+| # | Decision | Owner | Closed choice in code | Notes / next action |
 | :--- | :--- | :--- | :--- | :--- |
-| D1 | **Masked-arm headline variant** (F1/F3): boolean `custom_mask` (frozen spec contract, syncs host and device every step) vs `packed_nosync` (equivalent output, async, relies on the F1 byte layout of 0.7.5.post1). | Architecture lead + Impl-A | `--mask-format bool`; `packed_nosync` is an opt-in ablation | Proposal: keep `bool` as primary, run `packed_nosync` as a labelled ablation, report F3. Only changes `bench_runner` defaults and E1 scripts. |
-| D2 | **Host-bound replay** (F4): `plan()` ≈ 300 µs per call dominates the per-step time. Options: (a) accept it and call the metric "attention replay incl. per-step planning"; (b) amortization knob, one plan shared by N attention calls (≈ N layers per decode step); (c) CUDA graphs (`use_cuda_graph=True`); (d) kernel-only timing from nsys. | Architecture lead | (a): `t_segment_host_wall_ms` includes planning; `t_attn_cuda_sum_ms` is reported separately | (b) adds a `--layers-per-plan` flag in `arm_base`/`bench_runner`; (c) needs fixed-shape plans per epoch; (d) uses `scripts/profile_nsys.sh`. Affects how H1 and E3 read and the P4 forecast (re-run `scripts/e0_forecast.py`). |
-| D3 | ~~**Impl-B trace format**~~ — **closed 2026-11-24.** Impl-B accepted the §4 layout as-is plus additive keys (`docs/impl-b.md` §3) and delivered `fixtures/pilot_tiny_v1.npz` with `o_ref`. | Impl-B | `replay_trace.load_npz_trace` reads the fixture unchanged | Gate P1 passes (18/18 on RTX 4090); `test_pilot_equivalence.py` now also checks the per-query `expected_{kv_len,num_pages}_{arm}` extras. |
+| D1 | **Masked-arm headline variant** (F1/F3) — **closed 2026-11-27.** | Architecture lead + Impl-A | `--mask-format bool` primary; `packed_nosync` labelled ablation | Keeps the documented FlashInfer contract portable across 4090/3090/5070 Ti; report F1 & F3 plus the `packed_nosync` ablation in the paper. |
+| D2 | **Host-bound replay** (F4) — **closed 2026-11-27.** | Architecture lead + Impl-A | Option (b): `--layers-per-plan 36` (matching Qwen3-8B's 36 layers) with anti-L2 pool ring (`--l2-flush-mib 128`, capped at 1 GiB) | `copy`, `append`, and `attend` all execute `N=36` layers per `1` `plan()` / `mask_upd` so maintenance-to-attention ratios and DRAM-BW scaling remain exact; `results.csv` records unaltered 36-layer ms (`timing_scope=*_L36`). `memory_isolated.csv` stays `N=1` (`K=1`). Keep `N=1` only as a diagnostic row for F4; drop to `N=16` only if CSIE 4090 P4 forecast approaches 6.75 GPU-h. |
+| D3 | ~~**Impl-B trace format**~~ — **closed 2026-11-24.** Impl-B accepted the §4 layout as-is plus additive keys (`docs/impl-b.md` §3) and delivered `fixtures/pilot_tiny_v1.npz` with `o_ref`. | Impl-B | `replay_trace.load_npz_trace` reads the fixture unchanged | Gate P1 passed (18/18 on local RTX 4090); independent CPU peer sign-off on `pilot_tiny_v1.npz` completed 2026-11-27 (Architecture Lead). |
 
-Other next steps:
+Also closed 2026-11-27:
+- **Compact headline gather (F5):** keep `--gather-mode auto` (`index_select(out=)`, zero-scratch) as headline; run `--dst-page-order permuted` (`scatter`) as the fragmented-allocator ablation so H1 reports both contiguous (`0.190 <= 0.194 GiB`) and fragmented (`0.221 > 0.194 GiB`) capacity behavior.
+- **Real Qwen3-8B capture:** SnapKV-style policy (`trace_gen.snapkv_survivors`) approved; GPU capture script added at `scripts/capture_qwen3_traces.py` (backbone-only `model.model`, `use_cache=False`, built-in bit-exact `DynamicCache` K/V check).
 
-4. Not yet run: `nsys`/`ncu` captures (not installed locally), real multi-GPU NCCL scaling (single
-   GPU locally; only P=1 NCCL and shared-GPU gloo smoke tested), CSIE 3090 / 5070 Ti smoke.
+Remaining GPU steps (Impl-A):
+
+4. Re-run `scripts/run_e0.sh` (now defaulting to `--layers-per-plan 36`) on the CSIE RTX 4090 to close Gates P1–P4 on the reference host and verify the updated P4 GPU-hour forecast.
+5. Run `scripts/capture_qwen3_traces.py` once on 1× CSIE RTX 4090 (~0.2 GPU-h) for native `8k`/`32k` traces, then run E1 (4090), E2 (CSIE 3090 + laptop 5070 Ti), E3 (`scripts/run_e3.sh` real NCCL scaling at `L=36`), and E4 (`nsys`/`ncu`).

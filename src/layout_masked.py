@@ -57,6 +57,7 @@ from typing import List, Optional
 import numpy as np
 import torch
 
+import contracts as C
 from arm_base import Epoch, ReplayArm
 
 MASK_FORMATS = ("bool", "packed_native", "packed_compat", "packed_nosync")
@@ -79,8 +80,14 @@ class MaskedArm(ReplayArm):
         L = np.asarray(trace.L_orig, dtype=np.int64)
         self.epochs: List[Epoch] = [Epoch(st, en, L + st, tables, n) for st, en, _ in self._epoch_bounds()]
         self._epoch_of_event = {e: i + 1 for i, e in enumerate(self.events)}
-        self.k_pool, self.v_pool = self._new_pool(n)
-        self._load_initial_payload(self.k_pool, self.v_pool, tables)
+        pool_bytes = self._pool_bytes(n)
+        ring_size = C.compute_pool_ring_size(
+            self.layers_per_plan,
+            pool_bytes,
+            int(self.l2_flush_mib * (1 << 20)),
+            peak_per_slot_bytes=pool_bytes,
+        )
+        self._init_pool_ring(n, tables, ring_size)
         self.page_tables = tables
         self.cur_epoch = 0
         self._app_phys = self._append_phys(self.epochs)
