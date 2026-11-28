@@ -8,7 +8,13 @@
 `last_page_len` and per-query `kv_len`/`num_pages`, and every declared fault (`rope`, `gqa_strided`)
 detected. Peer sign-off on the goldens (spec 6.1) is still open.
 Every number in this document comes from a local RTX 4090 (not the CSIE host) and is a pilot
-observation, not a paper result.
+observation, not a paper result. **2026-11-28 update:** `scripts/run_e0.sh` (full, non-`--quick`)
+was re-run end-to-end on a second non-CSIE host — a rented Ubuntu 22.04 box, single RTX 4090
+(24 GiB, driver 595.91.07, matching the pinned `requirements-gpu.txt` driver exactly), CUDA 12.8
+toolkit, torch 2.11.0+cu128, flashinfer 0.7.5.post1 — since the CSIE host remains unavailable.
+All four gates passed: P1/P2 (151 self-check + 18/18 Impl-B fixture), P3 (91.7% headroom, worst
+NVML peak 1.945 GiB of 23.52 GiB), P4 (core forecast 3.95 GPU-h <= 6.75). This is a second
+corroborating pilot host, not the CSIE reference run called for in item 4 below.
 
 ---
 

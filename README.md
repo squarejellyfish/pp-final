@@ -64,7 +64,7 @@ All teammates have confirmed roles and OpenReview accounts; `Impl-A` and `Impl-B
 ## Blocking Pilot Gate (`E0` — Target Nov 24)
 
 Do not launch `E1–E5` sweeps until all four gates pass:
-1. `pytest -v tests/test_pilot_equivalence.py --fixture fixtures/pilot_tiny_v1.npz --device cuda:0` passes all 9 fixtures (including both deliberate fault-injection tests failing as designed). **Passed 2026-11-24 on a local RTX 4090 (18/18 bf16+fp16 prefixes); golden peer sign-off completed 2026-11-27 (Architecture Lead, CPU suite pass); CSIE 4090 re-run pending.**
+1. `pytest -v tests/test_pilot_equivalence.py --fixture fixtures/pilot_tiny_v1.npz --device cuda:0` passes all 9 fixtures (including both deliberate fault-injection tests failing as designed). **Passed 2026-11-24 on a local RTX 4090 (18/18 bf16+fp16 prefixes); golden peer sign-off completed 2026-11-27 (Architecture Lead, CPU suite pass); re-confirmed 2026-11-28 on a second non-CSIE RTX 4090 (rented Ubuntu 22.04 host, `scripts/run_e0.sh` full run — P1/P2/P3/P4 all pass, P3 headroom 91.7%, P4 core forecast 3.95 GPU-h); CSIE 4090 re-run still pending (CSIE host unavailable).**
 2. Boolean `custom_mask` passes on reference RTX 4090 (pre-packed `packed_custom_mask` enabled only if it passes `unequal_batch_non_mult8_ragged_dst`).
 3. Isolated subprocess peak memory (`memory_isolated.csv`) fits target VRAM with `>= 15%` headroom and logs `scratch_planes_coexist_bool`.
 4. Extrapolated core (`E0–E4`) runtime forecast is **`<= 6.75` GPU-hours** (preserving the `1.25` GPU-hour `E5` reserve inside the **`8.00` GPU-hour hard cap**, billing every active GPU).
