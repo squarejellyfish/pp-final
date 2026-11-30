@@ -265,6 +265,32 @@ Spec 1.4 calls Compact infeasible for this cell, which holds only with advanced-
 **F6 — Minor spec inconsistency.** Section 3.4 asks for partial-page residues `{1, 7, 15}`, while
 case 4 in Section 6.1 is `L_orig=37, L_kept=19` (residues 5 and 3). The self-check covers both.
 
+**F7 — On rented hosts, small cells measure the host CPU, not the GPU (found 2026-12-01).**
+F4 depends on the host CPU. The 11/28 rented RTX 4090 E0 (`results_raw/E0_rtx4090_rented_20261128/`)
+against the desktop RTX 5070 Ti E2 (`results_raw/E2_rtx5070ti/`, a fast local CPU), medians at H=64,
+36 layers, bf16, r=0.25:
+
+| cell | platform | compact total | `t_attn_cuda` | `t_append` | masked total |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| B1 / 8k | rented 4090 | **413 ms** | 207 | 140 | 496 |
+| B1 / 8k | 5070 Ti | 59 ms | 37 | 14 | 130 |
+| B4 / 64k | rented 4090 | 728 ms | 674 | 24 | 2735 |
+| B4 / 64k | 5070 Ti | 795 ms | 757 | 10 | 3008 |
+
+At B4/64k the work is GPU-bound and the 4090 is ~10% faster, which is plausible
+(STREAM 919 vs 746 GB/s). At B1/8k the "faster" 4090 is **7× slower**: its CPU cannot launch
+kernels fast enough. CUDA-event times (`t_attn_cuda`, `t_append`) include those launch gaps, so they
+inflate too and cannot be used to separate the two effects.
+(The traces differ: E0 is synthetic scattered, E2 uses manifest traces. That does not explain 7×.)
+*Consequences:*
+(i) Use the rented-4090 E0 only as gate evidence (P1–P4 passed). Never use it as reference latency.
+E1 runs on the Impl-A local 4090 (i9-14900, the F4 host).
+(ii) Before trusting E2 on the rented 2× 3090 box, run `lscpu` and check E0's B1/8k compact@H64.
+At ~400 ms it is host-bound like the rented 4090. Then switch boxes, or report 3090 small-cell
+results as platform (GPU + host) transfer only.
+(iii) H2 adapts platforms, not GPUs (spec scope amendment, 2026-12-01). Record the CPU model with
+every run. `check_env.json` does not capture it yet.
+
 ## 7. Architecture decisions (D1–D3 closed 2026-11-27) and next steps
 
 All three blocking decisions are closed by the Architecture Lead:
