@@ -9,6 +9,7 @@ export CUDA_HOME="${CUDA_HOME:-/usr/local/cuda}" PATH="${CUDA_HOME}/bin:$ROOT/.v
 MAN=traces_generated/manifest_v1
 mkdir -p results_raw/E3_rtx3090
 nvidia-smi topo -m | tee results_raw/E3_rtx3090/topology.txt     # NVLink vs PCIe, for the paper
+lscpu | tee results_raw/E3_rtx3090/lscpu.txt   # F7: small cells are host-bound on weak CPUs
 
 echo "##### E0 on sm_86 (gates P1-P4)";   CUDA_VISIBLE_DEVICES=0 bash scripts/run_e0.sh --out-dir results_raw/E0_rtx3090
 echo "##### cal + held_out traces"
