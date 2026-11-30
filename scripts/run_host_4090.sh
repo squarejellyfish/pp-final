@@ -7,6 +7,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
 export CUDA_HOME="${CUDA_HOME:-/usr/local/cuda}" PATH="${CUDA_HOME}/bin:$ROOT/.venv/bin:$PATH"
 [ -d .venv ] || bash scripts/setup_env.sh
+mkdir -p results_raw && lscpu > results_raw/lscpu_rtx4090.txt   # F7: record the host CPU
 MAN=traces_generated/manifest_v1; REAL=traces_generated/qwen3_real_v1; OUT=results_raw/E1_rtx4090
 
 echo "##### E0 (gates P1-P4)";            bash scripts/run_e0.sh --out-dir results_raw/E0_rtx4090
