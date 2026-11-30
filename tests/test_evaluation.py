@@ -245,3 +245,9 @@ def test_paired_differences_reject_duplicates():
             _lat(arm="masked", run_id="r", t_segment_host_wall_ms=3.0)]
     with pytest.raises(C.ContractError, match="duplicate latency row"):
         E.paired_differences(rows, "t0", 1)
+
+
+def test_usable_keeps_analytically_infeasible_rows():
+    # bench_runner times every arm; `feasible` is only its analytic estimate, measured memory decides.
+    rows = [{"feasible": False, "has_nan_inf": False}, {"feasible": True, "has_nan_inf": True}]
+    assert E.usable(rows) == [rows[0]]

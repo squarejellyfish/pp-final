@@ -93,8 +93,10 @@ def write_rows(path: Path | str, rows: Sequence[Mapping[str, object]]) -> Path:
 
 
 def usable(rows: Iterable[Mapping[str, object]]) -> List[Mapping[str, object]]:
-    """Drop infeasible / NaN rows (they carry no latency)."""
-    return [r for r in rows if r.get("feasible", True) and not r.get("has_nan_inf", False)]
+    """Drop NaN rows. ``feasible`` on latency rows is only bench_runner's analytic peak estimate and
+    every arm is timed regardless, so it must not hide latency: capacity comes from the measured
+    ``memory_isolated.csv`` (`measured_feasibility`)."""
+    return [r for r in rows if not r.get("has_nan_inf", False)]
 
 
 # ---------------------------------------------------------------------------
