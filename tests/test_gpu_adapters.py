@@ -365,7 +365,8 @@ def _bench_latency(npz, prefix, out_dir, device, *extra):
     root = Path(__file__).resolve().parents[1]
     cmd = [sys.executable, str(root / "src" / "bench_runner.py"), "latency", "--trace-npz", str(npz),
            "--trace-prefix", prefix, "--device", str(device), "--exp-id", "E0", "--out-dir", str(out_dir),
-           "--pairs", "1", "--max-pairs", "1", "--warmup", "1", "--H-grid", "1,2", *extra]
+           "--pairs", "1", "--max-pairs", "1", "--warmup", "1", "--H-grid", "1,2",
+           "--M-budget-gib", "0.194", *extra]  # explicit: <17 GiB GPUs have no Qwen3-8B default
     return subprocess.run(cmd, capture_output=True, text=True)
 
 
