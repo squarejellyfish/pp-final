@@ -67,10 +67,11 @@ See the scope amendment at the top of [`docs/architecture-spec-v1.2.md`](docs/ar
 
 | Exp | Hardware | Command | Status |
 | :--- | :--- | :--- | :--- |
-| E0 | each host | `scripts/run_e0.sh` | 4090 passed (11/24, 11/28); 5070 Ti P1 18/18 + 151 GPU self-checks (12/01); 3090 pending |
+| E0 | each host | `scripts/run_e0.sh` | 4090 passed (11/24, 11/28); 5070 Ti P1 18/18 + 151 GPU self-checks (12/01); 3090 passed (12/01: 151 + 18/18, P4 2.45 GPU-h) |
 | E1 + E4 + capture | Impl-A local RTX 4090 | `CUDA_HOME=... bash scripts/run_host_4090.sh` | pending |
 | E2 target | desktop RTX 5070 Ti 16 GB | `bash scripts/run_sweep.sh --exp-id E2 --splits cal,held_out --out-dir results_raw/E2_rtx5070ti` | **done 12/01** (12 traces, 0.20 GPU-h, all validations pass) |
-| E2 target + E3 (P=1,2) | rented 2× RTX 3090 | `CUDA_HOME=... bash scripts/run_host_3090x2.sh` | pending |
+| E2 target | rented 2× RTX 3090 (GPU 0 only) | see [`docs/e2-rtx3090-runbook.md`](docs/e2-rtx3090-runbook.md) | **done 12/01** (12 traces, 0.199 GPU-h, all validations pass; small cells partly host-bound, F7) |
+| E3 (P=1,2) | rented 2× RTX 3090 | `CUDA_HOME=... bash scripts/run_e3.sh "1 2" results_raw/E3_rtx3090` | pending |
 | H2 analysis | CPU | `bash scripts/analyze_h2.sh results_raw/E1_rtx4090 results_raw/E2_<gpu>` (+ `BUDGET=2.0`) | after `model_4090.json` is frozen |
 
 Never run two latency sweeps on one host concurrently (the harness is host-bound, F4). `results_raw/` and `traces_generated/` are gitignored; ship result directories to the team out of band.
