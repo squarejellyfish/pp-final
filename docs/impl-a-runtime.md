@@ -15,6 +15,12 @@ toolkit, torch 2.11.0+cu128, flashinfer 0.7.5.post1 — since the CSIE host rema
 All four gates passed: P1/P2 (151 self-check + 18/18 Impl-B fixture), P3 (91.7% headroom, worst
 NVML peak 1.945 GiB of 23.52 GiB), P4 (core forecast 3.95 GPU-h <= 6.75). This is a second
 corroborating pilot host, not the CSIE reference run called for in item 4 below.
+**2026-12-01 update (RTX 3090):** `scripts/run_e0.sh` (full) on a rented 2× RTX 3090 container
+(GPU 0 only; AMD Threadripper PRO 3945WX 12-core, driver 595.71.05, CUDA 12.8 toolkit, torch
+2.11.0+cu128, flashinfer 0.7.5.post1). P1/P2 pass on sm_86 (151 self-check + 18/18 Impl-B fixture),
+STREAM D2D 842 GB/s, P4 core forecast 2.45 GPU-h <= 6.75. P3 printed PASS, but NVML returned -1 in
+the container, so the gate had no data (F8); torch incremental peak was 1.26 GiB of 23.56 GiB.
+E2 on the same GPU followed (12 traces, see `docs/e2-rtx3090-runbook.md`).
 
 ---
 
@@ -274,8 +280,10 @@ against the desktop RTX 5070 Ti E2 (`results_raw/E2_rtx5070ti/`, a fast local CP
 | :--- | :--- | ---: | ---: | ---: | ---: |
 | B1 / 8k | rented 4090 | **413 ms** | 207 | 140 | 496 |
 | B1 / 8k | 5070 Ti | 59 ms | 37 | 14 | 130 |
+| B1 / 8k | rented 3090 (E0) | 149 ms | 79 | 50 | 176 |
 | B4 / 64k | rented 4090 | 728 ms | 674 | 24 | 2735 |
 | B4 / 64k | 5070 Ti | 795 ms | 757 | 10 | 3008 |
+| B4 / 64k | rented 3090 (E0) | 777 ms | 731 | 19 | 2896 |
 
 At B4/64k the work is GPU-bound and the 4090 is ~10% faster, which is plausible
 (STREAM 919 vs 746 GB/s). At B1/8k the "faster" 4090 is **7× slower**: its CPU cannot launch
@@ -290,6 +298,19 @@ At ~400 ms it is host-bound like the rented 4090. Then switch boxes, or report 3
 results as platform (GPU + host) transfer only.
 (iii) H2 adapts platforms, not GPUs (spec scope amendment, 2026-12-01). Record the CPU model with
 every run. `check_env.json` does not capture it yet.
+
+*3090 check (2026-12-01):* the rented 2× 3090 box (Threadripper PRO 3945WX) gives 149 ms at
+B1/8k compact@H64, between the 5070 Ti (59) and the rented 4090 (413); `t_append` is 3.6× the 5070 Ti.
+So small cells are partly host-bound; B4/64k (777 ms) is GPU-bound and in line with STREAM 842 GB/s.
+E2 was run on this box anyway (switching would cost a rebuild and might not find a faster CPU), so
+report the 3090 target as platform (GPU + host) transfer, per (ii) and (iii).
+
+**F8 — In containers, gate P3 passes without data (found 2026-12-01).**
+On the rented 3090 container NVML cannot see per-process usage, so `nvml_process_peak_gib` is -1 in
+every `memory_isolated.csv` row. `run_e0.sh` takes the max of that column and prints
+`worst nvml process peak -1.000 GiB ... headroom 104.2% PASS`. The gate should fall back to the torch
+peak (`peak_reserved_gib`) and fail when no measurement is available. Not fixed yet; on this host the
+torch incremental peak (1.26 GiB of 23.56 GiB) shows P3 would have passed.
 
 ## 7. Architecture decisions (D1–D3 closed 2026-11-27) and next steps
 
