@@ -21,6 +21,14 @@ corroborating pilot host, not the CSIE reference run called for in item 4 below.
 STREAM D2D 842 GB/s, P4 core forecast 2.45 GPU-h <= 6.75. P3 printed PASS, but NVML returned -1 in
 the container, so the gate had no data (F8); torch incremental peak was 1.26 GiB of 23.56 GiB.
 E2 on the same GPU followed (12 traces, see `docs/e2-rtx3090-runbook.md`).
+**2026-12-01 update (E3, 2x RTX 3090):** a second rented 2x RTX 3090 container (same CPU model,
+AMD Threadripper PRO 3945WX) exposed **both** GPUs (`NV4` — bonded NVLink, not PCIe-only). E0
+re-confirmed sm_86 (151 + 18/18, P4 2.4155 GPU-h). `scripts/run_e3.sh "1 2"` then ran strong +
+weak scaling on both GPUs via `torchrun`/NCCL after fixing F9 below. Results: strong-scaling
+efficiency `E(2)` 94.4% (compact) / 98.1% (masked); weak-scaling efficiency ~100% both arms;
+coordination cost (`t_coord_ms`) <0.6 ms vs 61-720 ms segment time — negligible on this
+NVLink-connected pair. Total E3 billing 0.0115 GPU-h (cap 0.75). See
+`docs/e3-rtx3090-runbook.md` for the full record.
 
 ---
 
@@ -311,6 +319,16 @@ every `memory_isolated.csv` row. `run_e0.sh` takes the max of that column and pr
 `worst nvml process peak -1.000 GiB ... headroom 104.2% PASS`. The gate should fall back to the torch
 peak (`peak_reserved_gib`) and fail when no measurement is available. Not fixed yet; on this host the
 torch incremental peak (1.26 GiB of 23.56 GiB) shows P3 would have passed.
+
+**F9 — `scripts/run_e3.sh` failed on torch 2.11's `torchrun` (found 2026-12-01, fixed).**
+`torchrun`'s own argparser does not stop classifying `--xxx` tokens as its own options once it
+reaches the training-script's `REMAINDER` args; `--r 0.25` (meant for `bench_runner.py scale`) is an
+ambiguous abbreviation of `--rdzv-backend`/`--role`/`--run-path`/`--redirects`, so torchrun exits
+before launching anything (`torchrun: error: ambiguous option: --r could match ...`). Fix: insert a
+literal `--` between the script path and its arguments
+(`"$ROOT/src/bench_runner.py" -- scale --mode ...`); argparse treats `--` as "stop parsing options"
+and the child process receives the intended `sys.argv`. Confirmed with a 2-process NCCL smoke test
+on both GPUs before the full E3 run. Applied directly to `scripts/run_e3.sh`.
 
 ## 7. Architecture decisions (D1–D3 closed 2026-11-27) and next steps
 
