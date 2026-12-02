@@ -208,6 +208,20 @@ def test_low_rank_rank_check_rejects_degenerate_calibration():
         adapt_low_rank(source, obs)
 
 
+def test_low_rank_shift_only_fallback_for_constant_source_component():
+    coef = {k: v.copy() for k, v in TRUE.items()}
+    coef["init_masked"] = np.array([1.0, 0.0, 0.0])          # host-bound source: no feature dependence
+    source = LinearCostModel(coef)
+    target = AdaptedCostModel(source, {k: 1.0 for k in coef}, {k: 0.0 for k in coef} | {"init_masked": -0.3})
+    cal = [Workload.uniform(1, 8192, 0.25, "clustered", 1), Workload.uniform(4, 65536, 0.5, "clustered", 1),
+           Workload.uniform(4, 32768, 0.25, "scattered", 1), Workload.uniform(1, 32768, 0.5, "scattered", 1)]
+    adapted = adapt_low_rank(source, _simulate(target, cal))
+    assert adapted.report["init_masked"]["fallback"] == "shift_only"
+    assert adapted.scale["init_masked"] == 1.0
+    assert adapted.shift["init_masked"] == pytest.approx(-0.3, abs=1e-9)
+    assert "fallback" not in adapted.report["init_compact"]
+
+
 def test_feature_vectors_match_declared_names():
     wl = Workload.uniform(2, 1024, 0.5, "scattered", H=4)
     for k, names in FEATURES.items():

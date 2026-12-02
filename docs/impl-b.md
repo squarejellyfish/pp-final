@@ -85,7 +85,7 @@ python -c "import sys; sys.path.insert(0,'src'); from trace_io import verify_man
   * `step_masked`: [1, read MiB, scatter, B]
 
   Init components are fitted to the median `t_init_maint_total_ms` of each trace. Step components are fitted to `segment − init` against features summed over t = 1..H, which uses the nested H prefixes directly.
-* **Low-rank adaptation** (`adapt`). For each component, `s_k > 0` and `δ_k` are fitted by bounded least squares. Before fitting, it checks that `rank([f_src, 1]) = 2` (init) or `rank([Σ_t f_src, H]) = 2` (step), and logs the condition number. A rank-deficient calibration raises an error.
+* **Low-rank adaptation** (`adapt`). For each component, `s_k > 0` and `δ_k` are fitted by bounded least squares. Before fitting, it checks that `rank([f_src, 1]) = 2` (init) or `rank([Σ_t f_src, H]) = 2` (step), and logs the condition number. A rank-deficient calibration raises an error. **F12 (2026-12-02):** the one exception is a source component that is itself feature-independent (every non-intercept coefficient 0). On the 4090, `init_masked` is host-bound at ~1 ms, so the non-negative ridge zeroes `mask_mib` and `B`, and `[f_src, 1]` is rank 1 by construction. In that case `s_k` is pinned to 1 and only `δ_k` is fitted (`"fallback": "shift_only"` in the report). A degenerate *calibration* against a non-constant source still raises an error.
 * **Evaluation** (`evaluate`). Policies compared on `held_out`:
   * the adapted controller
   * Always-Compact
