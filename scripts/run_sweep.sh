@@ -12,10 +12,11 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export CUDA_HOME="${CUDA_HOME:-/usr/local/cuda}" PATH="${CUDA_HOME}/bin:$ROOT/.venv/bin:$PATH"
-DEVICE=cuda:0; OUT=""; MAN="$ROOT/traces_generated/manifest_v1"; BUDGET=0.194; EXP=E2; SPLITS=cal,held_out
+DEVICE=cuda:0; OUT=""; MAN="$ROOT/traces_generated/manifest_v1"; BUDGET=0.194; EXP=E2; SPLITS=cal,held_out; EXTRA=()
 while [ $# -gt 0 ]; do case "$1" in
   --device) DEVICE="$2"; shift 2;; --out-dir) OUT="$2"; shift 2;; --manifest) MAN="$2"; shift 2;;
   --M-budget-gib) BUDGET="$2"; shift 2;; --exp-id) EXP="$2"; shift 2;; --splits) SPLITS="$2"; shift 2;;
+  --allow-mismatch) EXTRA+=("--allow-mismatch"); shift;;
   *) echo "unknown arg $1"; exit 2;; esac; done
 [ -n "$OUT" ] || { echo "--out-dir required"; exit 2; }
 mkdir -p "$OUT"
@@ -28,7 +29,7 @@ for split in ${SPLITS//,/ }; do
     echo "== $EXP $split $(basename "$npz" .npz)"
     common=(--device "$DEVICE" --exp-id "$EXP" --out-dir "$OUT/$split" --trace-npz "$npz" --trace-prefix ""
             --split "$split" --M-budget-gib "$BUDGET")
-    python "$ROOT/src/bench_runner.py" latency "${common[@]}" | grep -E "validation|wrote|@H(1|64):"
+    python "$ROOT/src/bench_runner.py" latency "${common[@]}" "${EXTRA[@]}" | grep -E "validation|wrote|@H(1|64):"
     python "$ROOT/src/bench_runner.py" memory  "${common[@]}" | grep -E "^\[memory\] (compact|masked)  H= 64"
   done
   python - "$OUT/$split" <<'PY'

@@ -68,11 +68,11 @@ See the scope amendment at the top of [`docs/architecture-spec-v1.2.md`](docs/ar
 | Exp | Hardware | Command | Status |
 | :--- | :--- | :--- | :--- |
 | E0 | each host | `scripts/run_e0.sh` | 4090 passed (11/24, 11/28); 5070 Ti P1 18/18 + 151 GPU self-checks (12/01); 3090 passed (12/01: 151 + 18/18, P4 2.45 GPU-h); 3090x2 box passed (12/01: 151 + 18/18, P4 2.4155 GPU-h) |
-| E1 + E4 + capture | Impl-A local RTX 4090 | `CUDA_HOME=... bash scripts/run_host_4090.sh` | pending |
+| E1 + E4 + capture | Impl-A local RTX 4090 | `CUDA_HOME=... bash scripts/run_host_4090.sh` | **done 12/02** (E0 re-pass 151+18/18, P4 2.064 GPU-h; Qwen3-8B capture ok after fixing the `wikitext`→`Salesforce/wikitext` dataset id, F10 real-trace oracle mismatch at `l35` noted; E1 synthetic dev/held_out/cal + real held_out all merged, 0.75 GPU-h total; E4 `nsys` kernel-dispatch contrast captured, `ncu` blocked by container perf-counter policy, F11; `model_4090.json` frozen) |
 | E2 target | desktop RTX 5070 Ti 16 GB | `bash scripts/run_sweep.sh --exp-id E2 --splits cal,held_out --out-dir results_raw/E2_rtx5070ti` | **done 12/01** (12 traces, 0.20 GPU-h, all validations pass) |
 | E2 target | rented 2× RTX 3090 (GPU 0 only) | see [`docs/e2-rtx3090-runbook.md`](docs/e2-rtx3090-runbook.md) | **done 12/01** (12 traces, 0.199 GPU-h, all validations pass; small cells partly host-bound, F7) |
 | E3 (P=1,2) | rented 2× RTX 3090 (both GPUs, NVLink) | see [`docs/e3-rtx3090-runbook.md`](docs/e3-rtx3090-runbook.md) | **done 12/01** (0.0115 GPU-h; strong `E(2)` 94.4%/98.1% compact/masked, weak `E(2)` ~100%; F9: `run_e3.sh` needed a `--` before the script args for torch 2.11's `torchrun`) |
-| H2 analysis | CPU | `bash scripts/analyze_h2.sh results_raw/E1_rtx4090 results_raw/E2_<gpu>` (+ `BUDGET=2.0`) | after `model_4090.json` is frozen |
+| H2 analysis | CPU | `bash scripts/analyze_h2.sh results_raw/E1_rtx4090 results_raw/E2_<gpu>` (+ `BUDGET=2.0`) | `model_4090.json` frozen 12/02; **blocked**: `results_raw/E2_rtx3090`/`E2_rtx5070ti` were produced on rented boxes and are held by LFA-2 off this host (README above, `docs/e2-rtx3090-runbook.md`) — not present on the Impl-A 4090 box or in `/vault`; drop them into `results_raw/` here to run |
 
 Never run two latency sweeps on one host concurrently (the harness is host-bound, F4). `results_raw/` and `traces_generated/` are gitignored; ship result directories to the team out of band.
 

@@ -14,12 +14,17 @@ echo "##### E0 (gates P1-P4)";            bash scripts/run_e0.sh --out-dir resul
 echo "##### Qwen3-8B real-trace capture"
 python -c "import transformers, datasets" 2>/dev/null || pip install -q "transformers>=4.51" datasets
 [ -f "$REAL/manifest_qwen3_real.json" ] || python scripts/capture_qwen3_traces.py \
-    --dataset wikitext --dataset-config wikitext-103-raw-v1 --dataset-split test \
+    --dataset Salesforce/wikitext --dataset-config wikitext-103-raw-v1 --dataset-split test \
     --lengths 8192,32768 --batch-sizes 1 --ratios 0.25,0.5 --layers 0,17,35 --out-dir "$REAL"
 echo "##### manifest_v1 traces (all splits)"
 [ -f "$MAN/manifest_v1.json" ] && [ -d "$MAN/dev" ] || python src/trace_gen.py manifest --out-dir "$MAN" --oracle small
 echo "##### E1 synthetic sweep";          bash scripts/run_sweep.sh --exp-id E1 --splits dev,held_out,cal --manifest "$MAN" --out-dir "$OUT"
-echo "##### E1 real Qwen3 traces";        bash scripts/run_sweep.sh --exp-id E1 --splits held_out --manifest "$REAL" --out-dir "${OUT}_real"
+echo "##### E1 real Qwen3 traces"
+# F10: l35 (final decoder layer) real-trace held_out cell is a borderline bf16 oracle-tolerance
+# case (masked fails strict allclose on this one cell while cross-path compact/masked agreement
+# holds); --allow-mismatch keeps the row (with its oracle_ok=False recorded) instead of aborting
+# the sweep. See docs/impl-a-runtime.md F10 for the investigation and scope.
+bash scripts/run_sweep.sh --exp-id E1 --splits held_out --manifest "$REAL" --out-dir "${OUT}_real" --allow-mismatch
 echo "##### E4 profiling (standalone)"
 if command -v nsys >/dev/null; then for a in compact masked; do bash scripts/profile_nsys.sh $a 4 32768 16; done; else echo "nsys missing, skip"; fi
 if command -v ncu  >/dev/null; then for a in compact masked; do bash scripts/profile_ncu.sh  $a 4 32768 4;  done; else echo "ncu missing, skip"; fi

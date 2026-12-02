@@ -330,6 +330,41 @@ literal `--` between the script path and its arguments
 and the child process receives the intended `sys.argv`. Confirmed with a 2-process NCCL smoke test
 on both GPUs before the full E3 run. Applied directly to `scripts/run_e3.sh`.
 
+**F10 — Real Qwen3-8B trace oracle mismatch at the final layer, one cell (found 2026-12-02).**
+`held_out_qwen3_l35_b1_8k_r25_snapkv` (layer 35 of 36, SnapKV-style real eviction, `E1` real-trace
+held_out sweep on the local RTX 4090) fails the strict bf16 CPU-oracle gate
+(`np.allclose(rtol=atol=0.015)`) for the **masked** arm only (`oracle_ok={'compact': True, 'masked':
+False}`), while `compact` passes and `cross_path_ok` (compact vs. masked agreement) stays `True`.
+Reproduced deterministically (identical error values on repeat). Isolated to this one cell: layer 0
+and 17 pass at both ratios; layer 35 at `r=0.50` also passes (with larger reported errors than the
+failing `r=0.25` cell, so the printed `vs_oracle` summary stat is not itself the pass/fail rule —
+`allclose` is elementwise and rtol-scaled by each element's own reference magnitude). Reading: this
+is the "same-backend, not same-kernel" risk the spec already calls out (§5, `MaskMode.CUSTOM` vs.
+`MaskMode.NONE` are distinct FA2 template instantiations) landing on a real, highly-peaked deep-layer
+attention distribution rather than a logic bug — not seen on any synthetic fixture (`P1`/`P2`: 151 +
+18/18 pass) or on the other 5 oracle-checked real cells. *Not fixed* (nothing to fix without
+changing which kernel masked dispatches); worked around by adding an `--allow-mismatch` passthrough
+to `scripts/run_sweep.sh`, used only for the `E1` real-trace held_out sweep so the anomalous row is
+recorded (`oracle_ok=False` still written to `results.csv`) instead of aborting the sweep. Flag this
+cell for exclusion from any oracle-dependent headline regret/accuracy claim; it does not feed `H1`
+(which fits only on the synthetic `dev` split) or `model_4090.json`.
+
+**F11 — `ncu` blocked by container GPU perf-counter policy (found 2026-12-02).**
+`nsys` (installed via `cuda-nsight-systems-12-8`, not preinstalled on this rented box) profiles
+cleanly and gives the expected dispatched-kernel contrast: both arms call
+`flashinfer::BatchPrefillWithPagedKVCacheKernel` (same FA2 family), `compact` additionally spends
+~11% of GPU time in `at::native::vectorized_gather_kernel` (the physical gather copy) that `masked`
+never calls, and `masked` instead shows a small `SegmentPackBitsKernel` (optional bit-packed mask
+path). `ncu` (installed alongside) fails every run with `ERR_NVGPUCTRPERM`:
+`/proc/driver/nvidia/params` reports `RmProfilingAdminOnly: 1` and `capsh --print` shows
+`cap_perfmon`/`cap_sys_admin` excluded from the container's capability bounding set (IAB), so this is
+a host/orchestrator-level restriction on the rented box, not fixable from inside the container
+(no `modprobe`, root is not enough). *Not fixed* — DRAM-bytes / sector-efficiency metrics
+(`profile_ncu.sh`'s `dram__bytes_*`, `lts__t_sectors_*`) are unavailable on this host; `nsys`'s
+kernel-dispatch evidence stands in for the "same backend, not same kernel" claim, but Table 3's
+DRAM-traffic numbers need a box where `nvidia-smi --query-gpu=... ` / the driver allows
+unprivileged (or admin-enabled) profiling.
+
 ## 7. Architecture decisions (D1–D3 closed 2026-11-27) and next steps
 
 All three blocking decisions are closed by the Architecture Lead:
