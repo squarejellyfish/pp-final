@@ -427,6 +427,10 @@ def adapt_low_rank(source: CostModel, cal_obs: Sequence[Observation], min_scale:
 
     Raises ``ContractError`` if any component's design ``[f_src, 1]`` (init) or
     ``[sum_t f_src, H]`` (step) is rank-deficient.  Condition numbers are reported.
+    Exception (F12): if the source component is itself feature-independent (every
+    non-intercept coefficient is 0, e.g. host-bound ``init_masked`` on the 4090),
+    scale and shift are aliased by construction, so scale is pinned to 1 and only
+    the shift is fitted; the report records ``"fallback": "shift_only"``.
     """
     from scipy.optimize import lsq_linear
 
@@ -441,20 +445,30 @@ def adapt_low_rank(source: CostModel, cal_obs: Sequence[Observation], min_scale:
         A = np.asarray([[source.init_ms(arm, v[0].wl), 1.0] for v in uniq.values()])
         y = np.asarray([float(np.median([o.init_ms for o in v])) for v in uniq.values()])
         scale[f"init_{arm}"], shift[f"init_{arm}"], report[f"init_{arm}"] = _two_param_fit(
-            A, y, min_scale, lsq_linear, f"init_{arm}")
+            A, y, min_scale, lsq_linear, f"init_{arm}", _source_is_constant(source, f"init_{arm}"))
         A = np.asarray([[predict_steps_sum_ms(arm, o.wl.H, o.wl, source), float(o.wl.H)] for o in rows])
         y = np.asarray([o.steps_ms for o in rows])
         scale[f"step_{arm}"], shift[f"step_{arm}"], report[f"step_{arm}"] = _two_param_fit(
-            A, y, min_scale, lsq_linear, f"step_{arm}")
+            A, y, min_scale, lsq_linear, f"step_{arm}", _source_is_constant(source, f"step_{arm}"))
     return AdaptedCostModel(source, scale, shift,
                             source.t_ctrl_ms if t_ctrl_ms is None else t_ctrl_ms, report)
 
 
-def _two_param_fit(A, y, min_scale, lsq_linear, name):
+def _source_is_constant(source, k: str) -> bool:
+    coef = getattr(source, "coef", None)
+    return coef is not None and k in coef and not np.any(np.asarray(coef[k])[1:])
+
+
+def _two_param_fit(A, y, min_scale, lsq_linear, name, source_constant=False):
     if A.shape[0] < 2:
         raise C.ContractError(f"{name}: need >= 2 calibration rows, got {A.shape[0]}")
     rank = int(np.linalg.matrix_rank(A))
     cond = float(np.linalg.cond(A))
+    if source_constant:
+        # [f_src, 1] (init) / [c*H, H] (step) are collinear by construction: pin s=1, fit delta only.
+        d = float(np.linalg.lstsq(A[:, 1:], y - A[:, 0], rcond=None)[0][0])
+        return 1.0, d, {"rank": rank, "cond": cond, "n_rows": int(A.shape[0]), "dof_resid": int(A.shape[0] - 1),
+                        "fallback": "shift_only", "scale": 1.0, "shift": d, **_fit_stats(A[:, 0] + d * A[:, 1], y)}
     if rank < 2:
         raise C.ContractError(f"{name}: calibration design is rank {rank} < 2 (cond={cond:.3g}); "
                               "low-rank adaptation is not identifiable")
