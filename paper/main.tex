@@ -14,7 +14,7 @@
 %% ======================================================================
 
 %% ---------------- 模式切換：只需改這一行 ----------------
-%%   true  = 投稿版（匿名、無行號、有頁碼、不印 CCS/ACM Reference）
+%%   true  = 投稿版（匿名、有行號、有頁碼、不印 CCS/ACM Reference）
 %%   false = Camera-ready 最終版（錄取後使用）
 \newif\ifsubmission
 \submissiontrue
@@ -22,9 +22,11 @@
 %% --------------------------------------------------------
 
 \ifsubmission
-  %% 投稿版：不加 review 選項，避免頁邊行號觸發 HotCRP 格式檢查
-  \documentclass[sigplan,10pt,anonymous]{acmart}
+  %% 投稿版：NTU-PP-MiniConf 2026 要求行號，故加 review 選項
+  \documentclass[sigplan,10pt,anonymous,review]{acmart}
   \settopmatter{printfolios=true,printccs=false,printacmref=false}
+  %% NTU-PP-MiniConf: no venue/copyright block in the first-page footnote
+  \renewcommand\footnotetextcopyrightpermission[1]{}
 \else
   %% Camera-ready：ACM 寄來的 rights 資訊請填在下方
   \documentclass[sigplan,10pt]{acmart}
@@ -59,14 +61,17 @@
 \usepackage{subcaption}   % 子圖
 \usepackage{listings}     % 程式碼
 \usepackage{xspace}
+\usepackage{tikz}        % Figure 1
+\usetikzlibrary{arrows.meta,calc}
 \usepackage{array}        % 置中固定寬欄（Table 1）
+\usepackage{xurl}         % long source-code URLs in the references may break anywhere
 \usepackage{colortbl}     % 表格列底色（Table 1）
 \definecolor{groupbg}{gray}{0.90}
 \definecolor{ourrow}{RGB}{222,235,250}
 \newcolumntype{C}{>{\centering\arraybackslash}p{1.2cm}}
 \newcolumntype{L}{>{\raggedright\arraybackslash}p{2.6cm}}
 \newcolumntype{D}{>{\raggedright\arraybackslash}p{5.6cm}}
-\newcolumntype{R}{>{\raggedright\arraybackslash}p{3.45cm}}
+\newcolumntype{R}{>{\raggedright\arraybackslash}p{3.85cm}}
 \newcommand{\yes}{\ensuremath{\checkmark}}
 \newcommand{\no}{\ensuremath{\times}}
 %% 分組標題列：灰底、粗斜體、跨全部 6 欄
@@ -79,6 +84,9 @@
   keepspaces=true,
   numbers=left,
   numberstyle=\scriptsize,
+  numbersep=5pt,
+  xleftmargin=1.5em,       % keep listing numbers inside the column,
+  framexleftmargin=1.5em,  % clear of the review line numbers
   frame=tb,
   captionpos=b,
 }
@@ -97,6 +105,10 @@
 
 \bibliographystyle{ACM-Reference-Format}
 %\citestyle{acmauthoryear}   % 若要改用 author-year 引用格式
+
+% Third line-breaking pass for paragraphs that would otherwise overflow
+% the column; paragraphs that already break cleanly are unaffected.
+\setlength{\emergencystretch}{1.5em}
 
 \begin{document}
 
@@ -146,6 +158,20 @@
 
 \maketitle
 
+%% NTU-PP-MiniConf: no venue string in the running header/footer.
+\ifsubmission
+  \makeatletter
+  \fancypagestyle{standardpagestyle}{\fancyhf{}%
+    \fancyhead[L]{\ACM@linecountL}\fancyhead[R]{\ACM@linecountR}%
+    \fancyfoot[C]{\footnotesize\thepage}}
+  \fancypagestyle{firstpagestyle}{\fancyhf{}%
+    \fancyhead[L]{\ACM@linecountL}\fancyhead[R]{\ACM@linecountR}%
+    \fancyfoot[C]{\footnotesize\thepage}}
+  \makeatother
+  \pagestyle{standardpagestyle}
+  \thispagestyle{firstpagestyle}
+\fi
+
 \input{sections/introduction}
 \input{sections/related}
 \input{sections/problem}
@@ -156,7 +182,9 @@
 %% 致謝：投稿版會自動隱藏（anonymous）。
 %% PPoPP 規定：若使用生成式 AI 協助撰寫文字、程式、圖表，須在此揭露。
 \begin{acks}
-This work was supported by ... (funding agency, grant number).
+Generative AI tools were used to help draft the specification, the analysis
+scripts, the figures and parts of the text. The authors reviewed all text and
+checked every reported number against the frozen result files.
 \end{acks}
 
 \bibliography{references}

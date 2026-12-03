@@ -4,12 +4,12 @@
 \subsection{Setting and Equivalence Contract}
 \label{sec:problem:setting}
 
-Consider one transformer layer with $H_q$ query heads, $H_{kv}$ KV heads
-(grouped-query attention with group size $G=H_q/H_{kv}$) and head dimension
+Consider one transformer layer with $n_q$ query heads, $n_{kv}$ KV heads
+(grouped-query attention with group size $G=n_q/n_{kv}$) and head dimension
 $d$, serving a batch of $B$ requests from a paged KV cache with page size
-$P$. Throughout the paper we use the Qwen3-8B attention geometry
-$H_q=32$, $H_{kv}=8$, $d=128$, $P=16$, so one token occupies
-$\Stok = 2 \cdot H_{kv} \cdot d \cdot 2\,\mathrm{B} = 4$\,KiB of 16-bit K
+$P$ tokens. Throughout the paper we use the Qwen3-8B attention geometry
+$n_q=32$, $n_{kv}=8$, $d=128$, $P=16$, so one token occupies
+$\Stok = 2 \cdot n_{kv} \cdot d \cdot 2\,\mathrm{B} = 4$\,KiB of 16-bit K
 and V. Request $b$ has $\Lorig_b$ cached tokens. At an eviction event a
 frozen policy returns a sorted survivor set
 $\mathcal{K}_b \subseteq \{0,\dots,\Lorig_b-1\}$ of token IDs with
@@ -72,10 +72,11 @@ payload gather and metadata for \compact; mask construction for \masked;
 and the backend's \texttt{plan} call in both), $m(S,t)$ is the per-step
 maintenance (append, mask update, re-planning as the cache grows),
 $A(S,t)$ is the attention time at step $t$, and $T_{\mathrm{ctrl}}$ is the
-controller's own decision overhead.
+controller's overhead.
 
-The two layouts trade these terms against each other. Ignoring tile-level
-skipping, step $t$ of \compact must read at least
+The two layouts trade these terms against each other. Ignoring tile- and
+page-level skipping (\S\ref{sec:eval:disc}), step $t$ of \compact must read
+at least
 $(N^{\mathrm{kept}}+Bt)\Stok$ bytes of KV, while \masked reads
 $(N^{\mathrm{orig}}+Bt)\Stok$ bytes plus the mask. In exchange, \compact pays
 $M_0$ for a gather that moves about $2N^{\mathrm{kept}}\Stok$ bytes. Because
@@ -86,19 +87,22 @@ planning overheads, the cumulative difference
   \label{eq:delta}
 \end{equation}
 need not change sign only once. A single break-even ratio
-$H^\ast = \Delta M_0 / \Delta A$ is valid only when the per-step difference
-is constant and its magnitude exceeds the measurement noise.
+$H^\ast = \Delta M_0 / \Delta A$, the extra one-time cost of copying,
+$M_0(\compact)-M_0(\masked)$, over the per-step time it saves, is valid
+only when that saving is constant and exceeds the measurement noise.
 
 Peak memory also differs. Let $R(L) = \lceil L/P \rceil P$ denote the
 page-rounded capacity. Then
 \begin{align}
   M_{\mathrm{peak}}(\masked,H)  &= \textstyle\sum_b R(\Lorig_b+H)\,\Stok + M_{\mathrm{mask}} + M_{\mathrm{fix}}, \label{eq:mem-masked}\\
   M_{\mathrm{peak}}(\compact,H) &= \textstyle\sum_b \big(R(\Lorig_b) + R(\Lkept_b+H)\big)\Stok \nonumber\\
-    &\quad + M_{\mathrm{scr}} + M_{\mathrm{fix}}, \label{eq:mem-compact}
+    &\quad + M_{\mathrm{idx}} + M_{\mathrm{scr}} + M_{\mathrm{fix}}, \label{eq:mem-compact}
 \end{align}
-where $M_{\mathrm{fix}}$ collects the attention workspace, query/output
-buffers, metadata and allocator slack, and $M_{\mathrm{scr}}$ is gather
-scratch. $M_{\mathrm{scr}}$ ranges from $0$ (direct gather into consecutive
+where $M_{\mathrm{mask}}$ is the visibility mask, $M_{\mathrm{idx}}
+\approx 8N^{\mathrm{kept}}$\,bytes holds the translated source and
+destination indices, $M_{\mathrm{scr}}$ is gather scratch, and
+$M_{\mathrm{fix}}$ collects query/output buffers, page metadata, plan
+buffers and allocator slack. $M_{\mathrm{scr}}$ ranges from $0$ (direct gather into consecutive
 destination pages) to $N^{\mathrm{kept}}\Stok$ (when the temporaries for K
 and V coexist). Out-of-place compaction is therefore transiently \emph{more}
 expensive than masking, even though its steady state is smaller.
@@ -117,18 +121,21 @@ where $\mathcal{F}(x,H) = \{S : M_{\mathrm{peak}}(S,H) \le \Mbud\}$,
 and report \textsc{Infeasible} if $\mathcal{F}=\emptyset$. The survivor set
 is never altered to restore feasibility. We ground $\Mbud$ in a real
 deployment. A 24\,GiB GPU holds Qwen3-8B's 15.26\,GiB of bfloat16 weights.
-If we assume an estimated runtime overhead of about 1.74\,GiB, roughly
-$(24-15.26-1.74)/36 \approx 0.19$\,GiB of KV memory remains per layer. The
-budget counts KV-harness bytes only; the attention workspace and the
-framework context are excluded.
-\todo{After E0: replace the assumed 1.74\,GiB overhead with the measured
-value and update $\Mbud$ and the 0.19\,GiB figure.}
+With 1.74\,GiB reserved for runtime overhead,
+$\Mbud=(24-15.26-1.74)/36 \approx 0.194$\,GiB of KV memory remains per
+layer. $\Mbud$ bounds the \emph{incremental} bytes of one layer above a
+baseline taken after the CUDA context and the attention workspace exist.
+The workspace is excluded because all 36 layers of a real model share one
+workspace, so it is not a per-layer cost. Every term in
+Eqs.~\eqref{eq:mem-masked}--\eqref{eq:mem-compact} is counted. We pass the
+same $\Mbud$ on every GPU, including the 16\,GiB RTX~5070\,Ti, which
+cannot hold the weights plus the 1.74\,GiB reserve, so that all platforms
+solve the same decision problem.
 
 \paragraph{Problem 2 (cross-GPU transfer).}
 A cost model $\hat{T}_{\mathrm{src}}$ is fitted on a source GPU. On a
-target GPU we may spend a calibration budget of $k=4$ predeclared
-configurations, costing $\Ccal$ seconds in total including warm-up and JIT
-compilation. The resulting policy $\pi$ should minimize the held-out
+target GPU, calibration may use $k=4$ predeclared configurations, costing
+$\Ccal$ seconds, the wall time of all calibration runs. The resulting policy $\pi$ should minimize the held-out
 relative regret
 \begin{equation}
   \mathrm{Regret}(\pi,c) = \frac{T_{\mathrm{meas}}(\pi(c),c) - \min_{S\in\mathcal{F}(c)} T_{\mathrm{meas}}(S,c)}{\min_{S\in\mathcal{F}(c)} T_{\mathrm{meas}}(S,c)}
@@ -146,7 +153,6 @@ which is infinite when the mean saving is not positive.
 \subsection{Hypotheses and Scope}
 \label{sec:problem:hyp}
 
-We test two falsifiable hypotheses.
 \textbf{H1:} across the regimes in \S\ref{sec:eval}, the paired difference
 $\Delta T(H)$ either shows a statistically resolved sign change in $H$ or
 resolves to single-arm dominance over the sampled horizons, and tight but
@@ -157,8 +163,7 @@ violations, and outperforms fixed policies and bandwidth rescaling after
 $\Ccal$ is charged. If a fixed policy or bandwidth rescaling matches it, we
 report that negative result.
 
-The scope is deliberately narrow. We study one layer, one query per request
-per step, pre-rotated Q/K with no re-RoPE, a frozen eviction schedule and a
-known horizon $H$. Whole-block eviction changes the survivor set and is out
-of scope. So are online horizon prediction and full-model serving
-throughput.
+We study one layer, one query per request per step, pre-rotated Q/K with no
+re-RoPE, a frozen eviction schedule and a known horizon $H$; whole-block
+eviction that changes the survivor set, online horizon prediction and
+serving throughput are out of scope.

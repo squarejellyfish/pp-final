@@ -1,0 +1,123 @@
+% Figure 1: system overview (a) and the two layouts on one request (b).
+% TikZ; all text is \footnotesize (8 pt), as the template requires.
+% Total width 17.6 cm (text width 17.78 cm).
+\begin{tikzpicture}[
+    font=\footnotesize,
+    >={Stealth[length=4pt]},
+    box/.style={draw, rounded corners=2pt, align=center, inner sep=2.5pt, fill=white},
+    flow/.style={->, thick, black!75},
+    cell/.style={draw, minimum width=0.5cm, minimum height=0.42cm, inner sep=0pt, anchor=south west},
+    surv/.style={cell, fill=blue!14},
+    evic/.style={cell, fill=black!18, text=black!50},
+    app/.style={cell, fill=green!22},
+    free/.style={cell, draw=black!40},
+    tok5/.style={draw=red!70!black, very thick},
+    gather/.style={->, red!65!black, thick},
+    bit/.style={anchor=north, inner sep=1pt},
+    note/.style={anchor=west, align=left},
+  ]
+
+  % =================================================================== (a)
+  \node[anchor=west, font=\footnotesize\bfseries] at (0, 0.80) {(a) System overview};
+
+  \node[box, text width=6.4cm, anchor=north] (trace) at (3.3, 0.45)
+    {\textbf{Trace layer}: Q, K/V, survivor IDs, logical positions,
+     append schedule (content-hashed; dev\,/\,cal\,/\,held-out)};
+  \node[box, text width=6.4cm, anchor=north] (ctrl) at ($(trace.south)+(0,-0.35)$)
+    {\textbf{Cost controller}: drop layouts with
+     \mbox{$\hat M_{\mathrm{peak}}{>}M_{\mathrm{budget}}$},\\
+     then pick the lower cumulative cost $\hat T(S,H)$};
+  \node[box, text width=3.0cm, anchor=north west, fill=blue!6] (cmp)
+    at ($(ctrl.south west)+(0,-0.35)$)
+    {\textbf{\textsf{Compact}} (copy)\\ two-stage page-table\\ translation + gather};
+  \node[box, text width=3.0cm, anchor=north east, fill=orange!8] (msk)
+    at ($(ctrl.south east)+(0,-0.35)$)
+    {\textbf{\textsf{Masked}} (keep)\\ boolean visibility mask,\\ no payload moved};
+  \node[box, text width=3.9cm, minimum height=1.2cm, anchor=north west] (fa2)
+    at ($(cmp.south west)+(0,-0.40)$)
+    {\textbf{Shared FlashInfer FA2}\\ paged prefill, 36 layers per \texttt{plan}};
+  \node[box, text width=1.55cm, minimum height=1.2cm, anchor=north east, fill=black!4] (orc)
+    at ($(msk.south east)+(0,-0.40)$)
+    {\textbf{float64}\\ \textbf{CPU oracle}};
+
+  \draw[flow] (trace) -- (ctrl);
+  \draw[flow] (ctrl.south -| cmp.north) -- (cmp.north);
+  \draw[flow] (ctrl.south -| msk.north) -- (msk.north);
+  \draw[flow] (cmp.south) -- (cmp.south |- fa2.north);
+  \draw[flow] (msk.south) -- ++(0,-0.2) -| ($(fa2.north east)+(-0.45,0)$);
+  \draw[flow, <->] (fa2.east) -- node[above, inner sep=1.5pt] {check} (orc.west);
+  \draw[flow, dashed] (trace.east) -- ++(0.22,0) |- (orc.east);
+
+  % =================================================================== (b)
+  \def\xa{9.20}   % first cell of the left page
+  \def\xb{11.45}  % first cell of the right page
+  \def\xn{13.60}  % annotations
+  \node[anchor=west, font=\footnotesize\bfseries] at (7.55, 0.80)
+    {(b) One request: $L^{\mathrm{orig}}=6$, survivors $\{0,2,5\}$, then one append};
+
+  % row labels
+  \node[anchor=east, align=right] at (9.05, -0.19) {before\\ eviction};
+  \node[anchor=east] at (9.05, -1.49) {\textsf{Compact}};
+  \node[anchor=east] at (9.05, -2.79) {\textsf{Masked}};
+
+  % --- before eviction: logical page 0 -> physical page 3, logical page 1 -> physical page 1
+  \node[anchor=south west, inner sep=1pt] at (\xa, 0.05) {phys.\ page 3};
+  \node[anchor=south west, inner sep=1pt] at (\xb, 0.05) {phys.\ page 1};
+  \node[surv] (b0) at (\xa, -0.40) {0};
+  \node[cell] (b1) at (\xa+0.5, -0.40) {1};
+  \node[surv] (b2) at (\xa+1.0, -0.40) {2};
+  \node[cell] (b3) at (\xa+1.5, -0.40) {3};
+  \node[cell] (b4) at (\xb, -0.40) {4};
+  \node[surv, tok5] (b5) at (\xb+0.5, -0.40) {5};
+  \node[free] at (\xb+1.0, -0.40) {};
+  \node[free] at (\xb+1.5, -0.40) {};
+  \node[note] at (\xn, -0.19) {$\mathrm{pt}^{\mathrm{old}}=[3,1]$, slots 0--5};
+
+  % --- Compact: gather survivors into a fresh page 7, append token 6 at slot 3
+  \node[anchor=west] at (\xa+2.05, -1.49) {phys.\ page 7};
+  \node[surv] (c0) at (\xa, -1.70) {0};
+  \node[surv] (c1) at (\xa+0.5, -1.70) {2};
+  \node[surv, tok5] (c2) at (\xa+1.0, -1.70) {5};
+  \node[app]  (c3) at (\xa+1.5, -1.70) {6};
+  \draw[gather] (b0.south) -- (c0.north);
+  \draw[gather] (b2.south) -- (c1.north);
+  \draw[gather] (b5.south) -- node[pos=0.55, right=1pt, text=red!65!black, inner sep=1pt] {gather} (c2.north);
+  \node[note] at (\xn, -1.49) {$\mathrm{pt}^{\mathrm{new}}=[7]$, no mask;\\ pages 3 and 1 freed after the copy};
+
+  % --- Masked: keep pages 3 and 1, mask evicted slots, append token 6 at slot 6
+  \node[surv] (m0) at (\xa, -3.00) {0};
+  \node[evic] (m1) at (\xa+0.5, -3.00) {1};
+  \node[surv] (m2) at (\xa+1.0, -3.00) {2};
+  \node[evic] (m3) at (\xa+1.5, -3.00) {3};
+  \node[evic] (m4) at (\xb, -3.00) {4};
+  \node[surv, tok5] (m5) at (\xb+0.5, -3.00) {5};
+  \node[app]  (m6) at (\xb+1.0, -3.00) {6};
+  \node[free] at (\xb+1.5, -3.00) {};
+  \foreach \x/\b in {0/1, 0.5/0, 1.0/1, 1.5/0} {
+    \node[bit] at (\xa+\x+0.25, -3.03) {\b};
+  }
+  \foreach \x/\b in {0/0, 0.5/1, 1.0/1} {
+    \node[bit] at (\xb+\x+0.25, -3.03) {\b};
+  }
+  \node[note] at (\xn, -2.79) {same pages, nothing freed;\\ mask bits: 1 = visible, 0 = hidden};
+
+  % --- the four coordinates of token 5
+  \node[anchor=north west, align=left, inner sep=0pt] at (7.55, -3.62)
+    {\textcolor{red!65!black}{\textbf{Token 5}}: same ID and logical position (5)
+     in both layouts, but different slots:\\
+     \textsf{Compact} slot 2 $=$ (page 7, offset 2);
+     \textsf{Masked} slot 5 $=$ (page 1, offset 1).};
+
+  % legend
+  \begin{scope}[shift={(7.55,-4.85)}]
+    \node[surv, minimum width=0.32cm, minimum height=0.26cm] at (0, 0) {};
+    \node[note] at (0.35, 0.13) {survivor};
+    \node[evic, minimum width=0.32cm, minimum height=0.26cm] at (1.75, 0) {};
+    \node[note] at (2.10, 0.13) {evicted};
+    \node[app, minimum width=0.32cm, minimum height=0.26cm] at (3.40, 0) {};
+    \node[note] at (3.75, 0.13) {appended};
+    \node[free, minimum width=0.32cm, minimum height=0.26cm] at (5.30, 0) {};
+    \node[note] at (5.65, 0.13) {empty slot};
+    \node[note] at (7.30, 0.13) {cells: token IDs};
+  \end{scope}
+\end{tikzpicture}

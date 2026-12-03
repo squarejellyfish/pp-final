@@ -186,7 +186,7 @@
 
 @misc{li2026confkv,
   author    = {Yubo Li and Yidi Miao},
-  title     = {{CONF-KV}: Confidence-Aware {KV} Cache Eviction with Mixed-Precision Storage for Long-Horizon {LLM}},
+  title     = {{Conf-KV}: Confidence-Aware {KV} Cache Eviction with Mixed-Precision Storage for Long-Horizon {LLM} Inference},
   eprint        = {2605.24786},
   archiveprefix = {arXiv},
   year      = {2026},
@@ -243,7 +243,7 @@
   author       = {{NVIDIA}},
   title        = {{TensorRT-LLM}: {KV}-Cache Compression ({TriAttention}) and Compaction Modules},
   year         = {2026},
-  howpublished = {Source code, \texttt{tensorrt\_llm/\_torch/kv\_cache\_compression}, commits c2cfbd6c and 5ac22596},
+  howpublished = {Source code: \url{https://github.com/NVIDIA/TensorRT-LLM/blob/c2cfbd6cd4ceee72022eb6eca6629097ca68ca68/tensorrt_llm/_torch/kv_cache_compression/triattention/triattention.py} (commit c2cfbd6c; TriAttention manager, no re-RoPE, sliding-window layers kept and masked) and \url{https://github.com/NVIDIA/TensorRT-LLM/blob/5ac225960070e4688a2fc4cfffaaee57fb166c74/tensorrt_llm/_torch/kv_cache_compression/compaction.py} (commit 5ac22596; compaction of dense layers)},
 }
 
 @misc{qwen3_8b,
