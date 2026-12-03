@@ -117,12 +117,12 @@ where $\mathcal{F}(x,H) = \{S : M_{\mathrm{peak}}(S,H) \le \Mbud\}$,
 and report \textsc{Infeasible} if $\mathcal{F}=\emptyset$. The survivor set
 is never altered to restore feasibility. We ground $\Mbud$ in a real
 deployment. A 24\,GiB GPU holds Qwen3-8B's 15.26\,GiB of bfloat16 weights.
-If we assume an estimated runtime overhead of about 1.74\,GiB, roughly
-$(24-15.26-1.74)/36 \approx 0.19$\,GiB of KV memory remains per layer. The
-budget counts KV-harness bytes only; the attention workspace and the
-framework context are excluded.
-\todo{After E0: replace the assumed 1.74\,GiB overhead with the measured
-value and update $\Mbud$ and the 0.19\,GiB figure.}
+Assuming a runtime overhead of about 1.74\,GiB, roughly
+$(24-15.26-1.74)/36 \approx 0.194$\,GiB of KV memory remains per layer. The
+budget counts the increase in allocated bytes over a baseline that already
+holds the CUDA context and the attention workspace, which all layers share.
+We apply this envelope unchanged on every GPU, including the 16\,GB target,
+so that all platforms solve the same problem.
 
 \paragraph{Problem 2 (cross-GPU transfer).}
 A cost model $\hat{T}_{\mathrm{src}}$ is fitted on a source GPU. On a

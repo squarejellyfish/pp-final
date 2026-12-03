@@ -102,5 +102,5 @@ TriAttention, Conf-KV), in-place masking (ThinKV, LongFlow) and cross-GPU
 tuning are each established. We claim none of them as new. What \sys
 contributes is narrower: choosing between the two layouts for
 \emph{identical} survivors with original positions preserved, under a
-peak-memory budget, and adapting that choice across commodity GPUs with
-the calibration cost charged against it.
+peak-memory budget, and testing whether that choice needs per-GPU
+calibration once the calibration cost is charged against it.

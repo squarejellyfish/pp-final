@@ -15,9 +15,7 @@ and the eviction masks of early, middle and late layers are frozen.
 (2) Two \emph{layout adapters}, \compact and \masked, drive (3) a
 \emph{shared attention backend}. (4) A \emph{cost controller} picks the
 layout for each event. A float64 CPU oracle, written with no code shared
-with the GPU path, checks every output.
-\todo{Fig.~1: architecture plus the tuple NHD paged layout and the four
-coordinates.}
+with the GPU path, checks the correctness fixtures and the 8K real traces.
 
 \subsection{Compact Path: Parallel Two-Stage Gather}
 \label{sec:method:compact}
@@ -62,21 +60,11 @@ baseline uses library gathers. When a request's destination pages are
 physically consecutive, we gather directly into that slice
 (\texttt{index\_select(..., out=)}), which needs no scratch. Otherwise we
 scatter through the translated destination indices, which materializes a
-temporary of $\tfrac12 N^{\mathrm{kept}}\Stok$ bytes per plane. We record
-whether the K and V temporaries coexist, because that sets $M_{\mathrm{scr}}$
-in Eq.~\eqref{eq:mem-compact}.
-\todo{Verify after E0: report whether the K and V scatter temporaries
-coexist on the installed PyTorch (\texttt{scratch\_planes\_coexist\_bool}).}
-A hand-written tiled kernel is used only if
-profiling shows that the library gather reaches less than 60\% of the
-measured device-to-device DRAM bandwidth \emph{and} the copy accounts for
-more than 15\% of the replay time. The kernel would launch a grid of
-$(N^{\mathrm{kept}}, 2)$ thread blocks of 256 threads. Each warp owns one KV
-head, and each lane moves four 16-bit elements along $d$, so each warp copies
-a contiguous 256-byte row.
-\todo{After E4 profiling: keep this kernel description only if the gate
-triggered; otherwise reduce it to one sentence stating that the library
-gather was sufficient.}
+temporary of $\tfrac12 N^{\mathrm{kept}}\Stok$ bytes per plane. The K and V temporaries never coexisted in our runs, so
+$M_{\mathrm{scr}}$ in Eq.~\eqref{eq:mem-compact} is at most one plane. We
+planned a hand-written copy kernel only if the gather took more than 15\% of
+the replay time; it took 10.7\% (\S\ref{sec:eval:h1}), so the library gather
+was kept.
 
 \paragraph{Memory lifecycle.}
 The source and destination pages are both live until the copy completes.
@@ -95,11 +83,10 @@ query's. At each step it sets the bit for the appended token. Visibility is
 evaluated at query time, never from a stale flag set at eviction, so that
 requests with no visible token yield a zero output row rather than a NaN.
 Bit-packing the mask (little-endian bit order) reduces it to
-$\lceil N/8 \rceil$ bytes. We enable a pre-packed mask only if it reproduces
-the boolean mask on a ragged batch whose lengths are not multiples of 8.
-Otherwise the backend's internal packing is charged to the planning time.
-\todo{Verify after E0: state whether the pre-packed mask passed the ragged
-non-multiple-of-8 test, or that all runs use the boolean mask.}
+$\lceil N/8 \rceil$ bytes. Passing such a pre-packed mask would skip the backend's packing, but in
+FlashInfer 0.7.5.post1 it gives wrong outputs for every $B>1$. All runs therefore pass the boolean mask,
+and the backend's internal packing, which synchronizes the host on every
+call, is charged to the planning time.
 
 \subsection{Shared Attention Backend}
 \label{sec:method:attn}
@@ -107,12 +94,9 @@ non-multiple-of-8 test, or that all runs use the boolean mask.}
 Both layouts call the same FlashInfer batched paged-prefill wrapper with
 \texttt{backend="fa2"}, NHD layout, \texttt{causal=False} and
 \texttt{pos\_encoding\_mode="NONE"}, using a one-row query segment per
-request. \compact passes no mask. \masked passes its custom mask.
-\todo{Verify after E0: confirm that the FA2 custom-mask path runs and
-matches the oracle on each GPU (RTX 4090 SM89, RTX 3090 SM86, RTX 5070\,Ti
-Laptop SM120); record the installed FlashInfer version. Drop any target
-that fails and narrow the portability claims.}
-The
+request. \compact passes no mask. \masked passes its custom mask. Both paths pass
+the correctness gate on all three GPUs (SM89, SM86, SM120) with FlashInfer
+0.7.5.post1. The
 \texttt{plan} step is re-run whenever page metadata changes, and its cost is
 charged to $m(S,t)$. The two calls instantiate different kernel templates
 (no mask vs.\ custom mask). We therefore describe the comparison as
@@ -172,7 +156,7 @@ Four calibration configurations give a feature matrix of rank at most four,
 however many times each configuration is repeated. Refitting the source
 model's coefficients on the target is therefore unidentifiable. Instead,
 \sys freezes the source model's feature weights and fits only a throughput
-scale $s_k>0$ and a launch-overhead intercept $\delta_k$ per component:
+scale $s_k>0$ and a launch-overhead shift $\delta_k$ per component:
 \begin{equation}
   \hat{f}^{\,\mathrm{tgt}}_k(x) = s_k\,\hat{f}^{\,\mathrm{src}}_k(x) + \delta_k,
   \qquad k \in \{M_0^{c}, M_0^{m}, s^{c}, s^{m}\}.
@@ -185,12 +169,14 @@ scattered). Each configuration measures every component with repeats.
 Before fitting, \sys checks that the matrix
 $[\hat{f}^{\,\mathrm{src}}_k(X_{\mathrm{cal}}), \mathbf{1}]$ has full column
 rank and logs its condition number. All parameters are frozen before any
-held-out target trace is opened.
+held-out target trace is opened. On the source GPU the masked initialization
+cost is constant (about 1\,ms), so for $M_0^{m}$ the matrix has rank one; we
+then fix $s_k=1$ and fit only the shift.
 
-We compare the adapted controller against five alternatives: always
-\compact, always \masked, the unadapted source model ($\Ccal=0$), a rescaling
-of the bandwidth-dependent slopes by the ratio of measured device-to-device
-bandwidths, and, if the budget allows, a separately fitted per-device model.
+We compare the adapted controller against four alternatives: always
+\compact, always \masked, the unadapted source model ($\Ccal=0$), and a
+rescaling of the bandwidth-dependent slopes by the ratio of measured
+device-to-device bandwidths, charged 1\,s for that measurement.
 The hindsight-best feasible layout serves only as the bound in
 Eq.~\eqref{eq:regret}. Every policy is charged its full calibration time,
 including warm-up and JIT compilation.
@@ -207,8 +193,8 @@ timings at the end of a segment. We align ranks with a barrier before
 timing and stop the clock when the \emph{slowest} rank finishes collection,
 so coordination cost $t_{\mathrm{coord}}$ is charged once to the segment
 time.
-\todo{Verify after E0: confirm that 4 identical RTX 4090s can be
-allocated simultaneously on one host; otherwise report $P\in\{1,2\}$ only.} For strong scaling, a fixed total of $B_{\mathrm{tot}}=8$ requests
+The largest set of identical GPUs available on one host was two
+NVLink-connected RTX~3090s, so we report $P\in\{1,2\}$. For strong scaling, a fixed total of $B_{\mathrm{tot}}=8$ requests
 (32K context, $r=0.25$, $H=16$) is split into $8/P$ requests per GPU, and
 we report $S(P) = T(1)/T(P)$ and $E(P) = S(P)/P$. For weak scaling, each GPU
 holds 2 requests and we report $E_w(P) = T(w_0,1)/T(Pw_0,P)$. GPU-hours are
@@ -224,10 +210,8 @@ if three conditions hold. First, the copied K/V payloads match bit-exactly
 (0~ULP), and the semantic IDs, positions and page metadata of each layout
 match their expected tables. Second, outputs agree with the oracle and
 across layouts to within $\mathrm{rtol}=\mathrm{atol}=2\times10^{-3}$ for
-float16 and $1.5\times10^{-2}$ for bfloat16. Third, no NaN or Inf appears.
-\todo{Verify after E0: confirm that bfloat16 passes these tolerances on
-every GPU; if a target fails the bfloat16 custom mask, state the fallback
-to float16 here.}
+float16 and $1.5\times10^{-2}$ for bfloat16. Third, no NaN or Inf appears. Both dtypes pass on every GPU, so all
+reported runs use bfloat16.
 Nine fixtures cover the following cases: permuted physical pages with
 per-byte sentinels; partial last pages; ragged batches whose lengths are not
 multiples of 8, with padded destination tables; transitions from zero to one
@@ -236,4 +220,6 @@ in which ID, position, slot and page all diverge between layouts. Two
 fault-injection fixtures \emph{must} fail: one applies a second rotary
 embedding, and one maps query heads to KV heads with the wrong stride
 ($h \bmod 8$ instead of $\lfloor h/4 \rfloor$). They confirm that the
-tolerance can detect the two most likely silent bugs.
+tolerance can detect the two most likely silent bugs. The rotary fault is
+invisible to \compact in that fixture, whose informative key ends up in the
+last slot, and is caught by \masked and the cross-layout check.

@@ -132,13 +132,13 @@ profile shows the same gap per call: the masked attention kernel averages
 569.1\,$\mu$s against 148.4\,$\mu$s for the compact one ($B{=}4$, 32K, $H{=}16$), and
 the gather kernel that implements the copy takes 10.7\% of \compact's GPU
 time. A second, host-side cost adds to \masked: planning with a boolean
-custom mask synchronizes the host on every step (F3), and a pre-packed mask,
-which would avoid it, is broken in this FlashInfer release for $B>1$ (F1).
+custom mask synchronizes the host on every step, and a pre-packed mask,
+which would avoid it, is broken in this FlashInfer release for $B>1$.
 
 \begin{table}[t]
   \centering\small\setlength{\tabcolsep}{3pt}
   \caption{Top GPU kernels by time (Nsight Systems, RTX~4090, $B{=}4$, 32K,
-  $H{=}16$, 36 layers per plan). Hardware counters were unavailable in the container (F11).}
+  $H{=}16$, 36 layers per plan). Hardware counters were unavailable in the container.}
   \label{tab:nsys}
   \resizebox{\columnwidth}{!}{\input{tables/tab_e4_nsys}}
 \end{table}
@@ -152,8 +152,7 @@ cell fits $\Mbud$ with \masked but not with \compact: 182 fit with both and
 182 with neither. The largest \compact peak among cells where \masked fits is
 0.192\,GiB, just under the budget. The default gather writes in place into
 preallocated pages, so its scratch stays small; separating the two layouts
-would need a scattered destination layout, which allocates extra scratch
-(F5), or a budget a few MiB tighter. Within our grid, capacity never forces
+would need a scattered destination layout, which allocates extra scratch, or a budget a few MiB tighter. Within our grid, capacity never forces
 the choice; speed does.
 
 \subsection{Does the Cost Model Need Calibration? (H2)}
@@ -185,7 +184,7 @@ Two facts explain this. \compact wins after one to four steps in almost
 every regime (\S\ref{sec:eval:h1}), so any model that ranks the layouts
 correctly at that scale chooses well. And on the source GPU the masked
 initialization cost is a constant of about 1\,ms, so for that component only
-a shift can be fitted and the adaptation has rank one (F12). For a new
+a shift can be fitted and the adaptation has rank one. For a new
 platform of this class we recommend the unchanged source model.
 
 \begin{table}[t]
@@ -224,10 +223,10 @@ on one available host.
 
 We replay attention only, so by Amdahl's law our gains bound rather than
 predict end-to-end decode time. Small cells are partly host-bound on rented
-hosts (F4, F7), which is why we speak of platforms rather than GPUs.
+hosts, which is why we speak of platforms rather than GPUs.
 Calibration and held-out traces are synthetic; real traces cover one model,
 one eviction policy, $B{=}1$ and the source GPU. H2 rests on 8 held-out
 traces per target (28 and 56 scored cells), whose horizons share prefixes.
 $\Mbud$ assumes a 24\,GiB envelope even on the 16\,GB card, by design.
-Without hardware counters (F11) we report kernel times, not DRAM traffic,
+Without hardware counters we report kernel times, not DRAM traffic,
 and the controller's own decision time was not measured separately.
