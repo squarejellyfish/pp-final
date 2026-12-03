@@ -66,7 +66,7 @@ def fig_crossover(res, out, nums):
     styles = {(25, "clustered"): (BLUE, "o"), (25, "scattered"): (AQUA, "s"),
               (50, "clustered"): (ORANGE, "^"), (50, "scattered"): (MAGENTA, "D")}
     Bs, Ls = sorted(df.B.unique()), sorted(df.L.unique())
-    fig, axes = plt.subplots(len(Bs), len(Ls), figsize=(7.0, 3.6), sharex=True, sharey=True)
+    fig, axes = plt.subplots(len(Bs), len(Ls), figsize=(7.0, 3.1), sharex=True, sharey=True)
     for i, B in enumerate(Bs):
         for j, L in enumerate(Ls):
             ax = axes[i, j]
@@ -205,7 +205,7 @@ BUDGETS = [("0.194", "tight budget 0.194 GiB/layer"), ("2.0", "loose budget 2.0 
 
 
 def fig_h2(res, out, nums):
-    fig, axes = plt.subplots(len(BUDGETS), len(GPUS), figsize=(7.0, 3.9), sharex=True, sharey=True)
+    fig, axes = plt.subplots(len(BUDGETS), len(GPUS), figsize=(7.0, 3.0), sharex=True, sharey=True)
     rows = []
     nums["h2"] = {}
     for i, (b, blab) in enumerate(BUDGETS):
@@ -251,7 +251,7 @@ def fig_h2(res, out, nums):
         body.append(f"\\multicolumn{{4}}{{l}}{{\\emph{{$M_{{\\mathrm{{budget}}}}={b}$ GiB/layer}}}} \\\\")
         for g, glab in GPUS:
             am = pd.read_csv(os.path.join(res, f"E2_{g}/eval_budget{b}/amortization.csv"))
-            for _, r in am.iterrows():
+            for _, r in am[am.baseline != "always_compact"].iterrows():
                 n = "$\\infty$" if not np.isfinite(r.N_amort) else f"{r.N_amort:,.0f}"
                 body.append(f"{glab} & {r.baseline.replace('_', ' ')} & {r.mean_saved_s * 1e3:.3f} & {n} \\\\")
     body += ["\\bottomrule", "\\end{tabular}", ""]
@@ -264,9 +264,9 @@ def fig_scaling(res, out, nums):
     med = df.groupby(["timing_scope", "num_resources_P", "arm"]).agg(
         t=("t_segment_host_wall_ms", "median"), coord=("t_coord_ms", "median"), B=("B", "first"))
     nums["e3"] = {}
-    fig, axes = plt.subplots(1, 2, figsize=(7.0, 2.4), sharey=False)
-    for ax, (scope, title) in zip(axes, [("slowest_rank_strong_scaling_L36", "(a) Strong scaling, fixed B=8"),
-                                         ("slowest_rank_weak_scaling_L36", "(b) Weak scaling, B=2 per GPU")]):
+    fig, axes = plt.subplots(1, 2, figsize=(3.4, 2.3), sharey=False)
+    for ax, (scope, title) in zip(axes, [("slowest_rank_strong_scaling_L36", "(a) Strong, B=8"),
+                                         ("slowest_rank_weak_scaling_L36", "(b) Weak, B=2/GPU")]):
         strong = "strong" in scope
         for k, arm in enumerate(("compact", "masked")):
             t1, t2 = med.loc[(scope, 1, arm), "t"], med.loc[(scope, 2, arm), "t"]
@@ -279,9 +279,10 @@ def fig_scaling(res, out, nums):
                 ax.bar(x, t, color=ARM_COLOR[arm], width=0.85, alpha=1.0 if p == 1 else 0.6,
                        edgecolor="white", linewidth=1)
             ax.annotate(f"{arm}\nE(2) = {eff * 100:.1f}%", (k * 3 + 0.5, max(t1, t2)), xytext=(0, 6),
-                        textcoords="offset points", ha="center", va="bottom", fontsize=7.5, color=INK)
-        ax.set_xticks([0, 1, 3, 4], ["P=1", "P=2", "P=1", "P=2"])
-        ax.set_ylabel("slowest-rank host wall time (ms)")
+                        textcoords="offset points", ha="center", va="bottom", fontsize=6.5, color=INK)
+        ax.set_xticks([0, 1, 3, 4], ["1", "2", "1", "2"])
+        ax.set_xlabel("GPUs (P)")
+        ax.set_ylabel("host wall time (ms)" if strong else "")
         ax.set_title(title)
         ax.set_ylim(0, ax.get_ylim()[1] * 1.3)
         ax.grid(axis="x", visible=False)

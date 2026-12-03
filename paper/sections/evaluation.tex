@@ -1,58 +1,247 @@
 \section{Evaluation}
 \label{sec:eval}
 
-\todo{The whole section is pending. Write it only from the frozen,
-versioned CSVs (Dec~1 data freeze); do not transcribe numbers by hand.}
+% Every number in this section comes from paper/figures/numbers.json or
+% paper/tables/*.tex, which scripts/make_paper_figures.py regenerates from the
+% frozen results_raw/ tree (data freeze 2026-12-02). Do not edit numbers by hand:
+% rerun the script and copy from its outputs.
+
+We answer three questions. When does copying (\compact) pay for itself
+compared with keeping holes under a mask (\masked) (H1,
+\S\ref{sec:eval:h1})? Does a cost model fitted on one GPU need target-side
+calibration to choose well on another (H2, \S\ref{sec:eval:h2})? How does
+request-sharded replay scale across identical GPUs
+(\S\ref{sec:eval:scaling})?
 
 \subsection{Experimental Setup}
 \label{sec:eval:setup}
 
 \paragraph{Platforms.}
-\todo{Table~2 from \texttt{env\_manifest.json}: GPU model, SM architecture,
-memory size and type, driver, CUDA, PyTorch and FlashInfer versions, power
-mode and clocks for each device actually used (RTX 4090 source, RTX 3090
-target, RTX 5070\,Ti Laptop if it passed E0). Record the allocated GPU count
-and host topology for the multi-GPU runs.}
+Table~\ref{tab:env} lists the hardware that ran. The workstation planned in
+\S\ref{sec:method:scaling} was unavailable, so we used a local RTX~4090 as
+the source GPU, a rented RTX~3090 and a desktop RTX~5070\,Ti (16\,GB) as
+targets, and a rented box with two NVLink-connected RTX~3090s for scaling.
+Every platform ran PyTorch~2.11 (CUDA~12.8) and FlashInfer~0.7.5.post1.
+Source and targets are different host machines, so a cross-GPU difference in
+our measurements is a difference between \emph{platforms} (GPU plus host
+CPU), not between GPUs alone.
 
-\paragraph{Workloads and traces.}
-\todo{Synthetic grid actually run (context, batch, retention, clustered vs.\
-scattered, $H \in \{1,\dots,64\}$), the real Qwen3-8B traces (lengths,
-layers sampled), dtype (bfloat16 or float16 fallback), the dev / cal /
-held-out cell counts after any pruning, and the $\Mbud$ values used.}
+\begin{table*}[t]
+  \centering\small
+  \caption{Platforms (from \texttt{env\_manifest.json}). The scaling box is
+  also the RTX~3090 target host.}
+  \label{tab:env}
+  \input{tables/tab_env}
+\end{table*}
+
+\paragraph{Workloads.}
+All timings replay attention for one layer with the Qwen3-8B geometry
+($H_q{=}32$, $H_{kv}{=}8$, $d{=}128$, page size 16) in bfloat16, repeated for
+36 layers per plan so that FlashInfer's per-call planning cost is amortized
+as in a real model; an anti-L2 pool ring prevents cache reuse across layers.
+The synthetic development grid has 16 regimes: batch $B\in\{1,4\}$, context
+$L\in\{8\mathrm{K},32\mathrm{K},64\mathrm{K}\}$, retention
+$r\in\{25\%,50\%\}$ and clustered or scattered survivors, each at horizons
+$H\in\{1,2,4,\dots,64\}$. Calibration and held-out splits use separate
+synthetic traces; the held-out traces are never seen during calibration.
+Real traces are 12 post-RoPE SnapKV eviction masks captured from Qwen3-8B
+(layers 0, 17 and 35; 8K and 32K context; $r\in\{25\%,50\%\}$; $B{=}1$),
+replayed on the source GPU. The per-layer budget is
+$\Mbud = 0.194$\,GiB, the share of a 24\,GiB card left for one layer's KV
+state after the bfloat16 weights; it is applied unchanged on every GPU so all
+platforms solve the same decision problem. For H2 we also report a loose
+budget of 2.0\,GiB as a sensitivity check.
 
 \paragraph{Measurement protocol.}
-\todo{Warm-up, number of paired randomized repeats, unprofiled CUDA events
-vs.\ synchronized host time, isolated-subprocess peak memory, the pointwise
-95\% bootstrap CIs and the four-outcome classification, and the total
-GPU-hours from \texttt{gpu\_ledger.csv}.}
+Each cell runs 5 warm-up segments, then 10 to 30 randomized
+\compact/\masked pairs, adding pairs in blocks of 5 until the relative
+interquartile range falls below 5\%. Component times use unprofiled CUDA
+events; segment time is the synchronized host wall time. Peak memory is
+measured in isolated subprocesses as the increase over a baseline taken after
+the CUDA context and the shared FlashInfer workspace exist, which is the
+quantity $\Mbud$ constrains. Crossovers use pointwise 95\% percentile
+bootstrap intervals on the paired difference
+$\Delta T(H) = T_{\masked}(H) - T_{\compact}(H)$ and the four outcome classes
+of \S\ref{sec:problem:hyp}. All experiments used 1.47 billed GPU-hours.
 
-\subsection{Results}
-\label{sec:eval:results}
+\subsection{Correctness}
+\label{sec:eval:correctness}
 
-\paragraph{Correctness (E0).}
-\todo{Pass/fail of all nine fixtures and both fault injections per GPU;
-maximum absolute and relative error against the oracle.}
+% Source: README E0 status table and E0 run logs; the per-fixture pass/fail
+% records are not in results_raw/.
+On every platform the E0 gate passed: all 9 fixtures in both bfloat16 and
+float16 (18 of 18), whose two fault-injection cases must fail and did, and
+the 151 GPU self-checks. On the real traces, cross-path agreement held in
+every cell. One cell (layer 35, 8K, $r{=}25\%$) is the exception to oracle
+agreement: \masked exceeds the strict bfloat16 tolerance against the float64
+oracle (maximum absolute error 0.235), while \compact passes (0.147); we keep
+the cell and mark it. The 32K real traces have no oracle reference, so they
+are checked by cross-path agreement only.
 
-\paragraph{Copy vs.\ keep crossover (H1, E1).}
-\todo{Fig.~2: paired $\Delta T(H)$ with pointwise 95\% CIs per regime;
-report each regime as resolved crossover, sampled-range advantage, partially
-resolved or insufficient evidence.}
+\subsection{When Does Copying Pay? (H1)}
+\label{sec:eval:h1}
 
-\paragraph{Cost breakdown and peak memory (E1).}
-\todo{Fig.~3: stacked maintenance / attention components, and isolated peak
-memory vs.\ $\Mbud$, including the cases where \compact is infeasible.}
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fig2_crossover}
+  \caption{Paired difference $\Delta T(H)$ between \masked and \compact on
+  the RTX~4090 for the 16 development regimes (symmetric log scale). Above
+  zero, \compact is faster. Bands are pointwise 95\% bootstrap intervals.}
+  \label{fig:crossover}
+\end{figure*}
 
-\paragraph{Cross-GPU adaptation (H2, E2).}
-\todo{Fig.~4: held-out regret (median, IQR, worst case), feasibility
-violations, $\Ccal$ and $N_{\mathrm{amort}}$ for the adapted controller and
-all comparators. Report a negative result if bandwidth rescaling or a fixed
-policy matches it.}
+\paragraph{Timing.}
+Figure~\ref{fig:crossover} shows that \masked wins only at the shortest
+horizons. Of the 16 regimes, 9 show a resolved crossover from \masked to
+\compact, 5 favor \compact at every sampled horizon, and 2 are partially
+resolved; none has insufficient evidence. Every bracketed crossover lies
+between $H{=}1$ and $H{=}4$. The regimes where \compact wins from the first
+step all keep 25\% of the cache: the less that survives, the cheaper the
+copy and the more wasted work the mask leaves in place. The real traces agree
+(Table~\ref{tab:real}): \compact is faster from $H{=}1$ in 4 traces, from
+$H{=}2$ in 5, from $H{=}4$ in 2 and from $H{=}8$ in one, and by $H{=}64$ it
+saves between 51.8 and 259.7\,ms per segment.
 
-\paragraph{Multi-GPU scaling (E3).}
-\todo{Fig.~5: strong-scaling speedup and efficiency and weak-scaling
-efficiency on the verified number of RTX 4090s, with $t_{\mathrm{coord}}$.}
+\begin{table}[t]
+  \centering\small\setlength{\tabcolsep}{3pt}
+  \caption{Real Qwen3-8B SnapKV traces on the RTX~4090 ($B{=}1$). First
+  horizon at which the median paired $\Delta T$ is positive, and $\Delta T$
+  at $H{=}1$ and at the largest horizon.}
+  \label{tab:real}
+  \resizebox{\columnwidth}{!}{\input{tables/tab_real_traces}}
+\end{table}
 
-\paragraph{Profiling (E4).}
-\todo{Table~3: \texttt{ncu} DRAM bytes read and written, percentage of
-measured device-to-device bandwidth, dispatched kernel names; state whether
-the custom-copy gate triggered.}
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fig3_breakdown_memory}
+  \caption{(a) GPU cost components at $H{=}16$ on the RTX~4090; the bar
+  marker is the segment's host wall time. Host re-planning overlaps the
+  attention kernels and is not stacked. (b) Isolated incremental peak memory
+  of \compact against \masked for every measured cell; orange lines mark
+  $\Mbud = 0.194$\,GiB.}
+  \label{fig:breakdown}
+\end{figure*}
+
+\paragraph{Why.}
+Figure~\ref{fig:breakdown}(a) and Table~\ref{tab:nsys} locate the cost. For
+$B{=}1$, 32K, $r{=}25\%$ at $H{=}16$, \compact pays a one-time copy of 3.6\,ms
+and then spends 25.3\,ms in attention; \masked copies nothing but spends
+88.0\,ms in attention, because the masked kernel still scans every original
+slot. The segment takes 36.3\,ms with \compact and 98.8\,ms with \masked. The
+profile shows the same gap per call: the masked attention kernel averages
+569.1\,$\mu$s against 148.4\,$\mu$s for the compact one ($B{=}4$, 32K, $H{=}16$), and
+the gather kernel that implements the copy takes 10.7\% of \compact's GPU
+time. A second, host-side cost adds to \masked: planning with a boolean
+custom mask synchronizes the host on every step (F3), and a pre-packed mask,
+which would avoid it, is broken in this FlashInfer release for $B>1$ (F1).
+
+\begin{table}[t]
+  \centering\small\setlength{\tabcolsep}{3pt}
+  \caption{Top GPU kernels by time (Nsight Systems, RTX~4090, $B{=}4$, 32K,
+  $H{=}16$, 36 layers per plan). Hardware counters were unavailable in the container (F11).}
+  \label{tab:nsys}
+  \resizebox{\columnwidth}{!}{\input{tables/tab_e4_nsys}}
+\end{table}
+
+\paragraph{Capacity.}
+The second clause of H1 is not supported. Copying needs transient space:
+the median incremental peak of \compact is 1.25$\times$ that of \masked at
+$r{=}25\%$ and 1.50$\times$ at $r{=}50\%$ (Fig.~\ref{fig:breakdown}(b)). Yet
+across all 364 isolated-memory cells on the three single-GPU platforms, no
+cell fits $\Mbud$ with \masked but not with \compact: 182 fit with both and
+182 with neither. The largest \compact peak among cells where \masked fits is
+0.192\,GiB, just under the budget. The default gather writes in place into
+preallocated pages, so its scratch stays small; separating the two layouts
+would need a scattered destination layout, which allocates extra scratch
+(F5), or a budget a few MiB tighter. Within our grid, capacity never forces
+the choice; speed does.
+
+\subsection{Does the Cost Model Need Calibration? (H2)}
+\label{sec:eval:h2}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fig4_h2_regret}
+  \caption{Held-out regret against the hindsight-best layout on the two
+  targets, at the tight and the loose budget. Bars show the worst case and
+  ticks the mean. All policies except always-\masked have zero median regret
+  and no policy violates the budget.}
+  \label{fig:h2}
+\end{figure*}
+
+H2 is a negative result. The four-configuration adaptation of
+\S\ref{sec:method:adapt} reaches zero median regret and zero feasibility
+violations on both targets and at both budgets, as H2 requires. But the
+unchanged RTX~4090 model, bandwidth rescaling and even always-\compact reach
+the same zero median at no calibration cost (Fig.~\ref{fig:h2}). The worst
+cases split. On the RTX~3090, adaptation costs 411.5\,s of calibration and
+\emph{raises} the worst-case regret from 8.7\% (unchanged model and
+bandwidth rescaling) to 18.8\%; its mean saving over those two baselines is
+negative, so the calibration never pays back
+(Table~\ref{tab:amort}). On the RTX~5070\,Ti, adaptation costs 267.3\,s and
+lowers the worst case from 29.9\% to 0.1\%, but it saves only 0.02 to
+0.06\,ms per cell, so repaying its calibration takes between 4.7 and 11.8
+million replayed segments. Only against always-\masked does calibration pay
+back quickly, within 1{,}531 to 13{,}821 segments.
+
+Two facts explain the result. First, \compact wins after a horizon of one to
+four steps in almost every regime (\S\ref{sec:eval:h1}), so any model that
+ranks the two layouts correctly at that scale chooses well; the decision is
+not sensitive to the coefficients that adaptation refines. Second, on the
+source GPU the masked initialization cost is a constant of about 1\,ms with
+no feature dependence, so for that component only a shift can be fitted and
+the adaptation has rank one (F12). We therefore recommend the unchanged
+source model, or one-second bandwidth rescaling, for deployment on a new
+platform of this class.
+
+\begin{table}[t]
+  \centering\small\setlength{\tabcolsep}{3pt}
+  \caption{Calibration payback of the adapted controller: mean saving per
+  held-out cell over each baseline, and the number of segments
+  $N_{\mathrm{amort}}$ needed to repay $\Ccal$
+  (Eq.~\ref{eq:amort}).}
+  \label{tab:amort}
+  \resizebox{\columnwidth}{!}{\input{tables/tab_h2_amortization}}
+\end{table}
+
+\subsection{Multi-GPU Scaling}
+\label{sec:eval:scaling}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{fig5_scaling}
+  \caption{Request-sharded replay on two NVLink-connected RTX~3090s
+  ($L{=}32$K, $r{=}25\%$, $H{=}16$). Times are slowest-rank host wall times,
+  including coordination. (a) Strong scaling with $B_{\mathrm{tot}}{=}8$.
+  (b) Weak scaling with 2 requests per GPU.}
+  \label{fig:scaling}
+\end{figure}
+
+Requests are independent, so sharding them across GPUs needs communication
+only to collect results. With a fixed batch of 8 requests, two GPUs reach a
+strong-scaling efficiency of 94.4\% for \compact and 98.1\% for \masked
+(Fig.~\ref{fig:scaling}); with 2 requests per GPU, weak-scaling efficiency is
+99.9\% and 100.0\%. Coordination costs 0.18\,ms per segment for \compact and
+0.53\,ms for \masked at $P{=}2$. \compact scales slightly worse because its
+per-GPU work is smaller, so fixed per-segment costs weigh more. We measured
+only $P\in\{1,2\}$, the largest set of identical GPUs available on one host.
+
+\subsection{Threats to Validity}
+\label{sec:eval:threats}
+
+\emph{Scope.} We replay attention only, without projections, FFN or
+sampling, so by Amdahl's law our gains bound rather than predict end-to-end
+decode time. \emph{Host effects.} Small cells are partly host-bound,
+especially on the rented hosts (F4, F7); the 36-layers-per-plan replay
+reduces but does not remove this, and it is why we describe transfer between
+platforms rather than GPUs. \emph{Traces.} Calibration and held-out traces
+are synthetic; real traces cover one model, one eviction policy, $B{=}1$ and
+the source GPU only. \emph{Statistics.} H2 rests on 8 held-out traces per
+target (28 scored cells at the tight budget, 56 at the loose one), and
+horizons of one trace share a prefix, so the cells are correlated. Payback
+counts assume the evaluated mix recurs. \emph{Budget.} $\Mbud$ assumes a
+24\,GiB model envelope even on the 16\,GB card, by design. \emph{Profiling.}
+Without hardware counters (F11) we cannot report DRAM traffic, only kernel
+times. \emph{Controller cost.} The controller's own decision time is
+recorded as zero in all runs; it is a table lookup over two candidates, but
+we did not time it separately.
