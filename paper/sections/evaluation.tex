@@ -169,30 +169,24 @@ the choice; speed does.
   \label{fig:h2}
 \end{figure*}
 
-H2 is a negative result. The four-configuration adaptation of
-\S\ref{sec:method:adapt} reaches zero median regret and zero feasibility
-violations on both targets and at both budgets, as H2 requires. But the
-unchanged RTX~4090 model, bandwidth rescaling and even always-\compact reach
-the same zero median at no calibration cost (Fig.~\ref{fig:h2}). The worst
-cases split. On the RTX~3090, adaptation costs 411.5\,s of calibration and
-\emph{raises} the worst-case regret from 8.7\% (unchanged model and
-bandwidth rescaling) to 18.8\%; its mean saving over those two baselines is
-negative, so the calibration never pays back
-(Table~\ref{tab:amort}). On the RTX~5070\,Ti, adaptation costs 267.3\,s and
-lowers the worst case from 29.9\% to 0.1\%, but it saves only 0.02 to
-0.06\,ms per cell, so repaying its calibration takes between 4.7 and 11.8
-million replayed segments. Only against always-\masked does calibration pay
-back quickly, within 1{,}531 to 13{,}821 segments.
+H2 is a negative result. The adaptation of \S\ref{sec:method:adapt}
+reaches zero median regret and zero feasibility violations on both targets
+and at both budgets, but the unchanged RTX~4090 model, bandwidth rescaling
+and always-\compact match that median at no calibration cost
+(Fig.~\ref{fig:h2}). On the RTX~3090, adaptation costs 411.5\,s and
+\emph{raises} the worst-case regret from 8.7\% to 18.8\%; its mean saving
+over the unchanged model is negative, so it never pays back
+(Table~\ref{tab:amort}). On the RTX~5070\,Ti it costs 267.3\,s and lowers
+the worst case from 29.9\% to 0.1\%, but saves only 0.02--0.06\,ms per cell,
+so payback takes 4.7 to 11.8 million segments. Only against always-\masked
+does it pay back quickly (1{,}531 to 13{,}821 segments).
 
-Two facts explain the result. First, \compact wins after a horizon of one to
-four steps in almost every regime (\S\ref{sec:eval:h1}), so any model that
-ranks the two layouts correctly at that scale chooses well; the decision is
-not sensitive to the coefficients that adaptation refines. Second, on the
-source GPU the masked initialization cost is a constant of about 1\,ms with
-no feature dependence, so for that component only a shift can be fitted and
-the adaptation has rank one (F12). We therefore recommend the unchanged
-source model, or one-second bandwidth rescaling, for deployment on a new
-platform of this class.
+Two facts explain this. \compact wins after one to four steps in almost
+every regime (\S\ref{sec:eval:h1}), so any model that ranks the layouts
+correctly at that scale chooses well. And on the source GPU the masked
+initialization cost is a constant of about 1\,ms, so for that component only
+a shift can be fitted and the adaptation has rank one (F12). For a new
+platform of this class we recommend the unchanged source model.
 
 \begin{table}[t]
   \centering\small\setlength{\tabcolsep}{3pt}
@@ -217,31 +211,23 @@ platform of this class.
   \label{fig:scaling}
 \end{figure}
 
-Requests are independent, so sharding them across GPUs needs communication
-only to collect results. With a fixed batch of 8 requests, two GPUs reach a
-strong-scaling efficiency of 94.4\% for \compact and 98.1\% for \masked
+Requests are independent, so sharding needs communication only to collect
+results. With 8 requests in total, two GPUs reach a strong-scaling
+efficiency of 94.4\% for \compact and 98.1\% for \masked
 (Fig.~\ref{fig:scaling}); with 2 requests per GPU, weak-scaling efficiency is
-99.9\% and 100.0\%. Coordination costs 0.18\,ms per segment for \compact and
-0.53\,ms for \masked at $P{=}2$. \compact scales slightly worse because its
-per-GPU work is smaller, so fixed per-segment costs weigh more. We measured
-only $P\in\{1,2\}$, the largest set of identical GPUs available on one host.
+99.9\% and 100.0\%. Coordination costs 0.18 and 0.53\,ms per segment at
+$P{=}2$. We measured only $P\in\{1,2\}$, the largest set of identical GPUs
+on one available host.
 
 \subsection{Threats to Validity}
 \label{sec:eval:threats}
 
-\emph{Scope.} We replay attention only, without projections, FFN or
-sampling, so by Amdahl's law our gains bound rather than predict end-to-end
-decode time. \emph{Host effects.} Small cells are partly host-bound,
-especially on the rented hosts (F4, F7); the 36-layers-per-plan replay
-reduces but does not remove this, and it is why we describe transfer between
-platforms rather than GPUs. \emph{Traces.} Calibration and held-out traces
-are synthetic; real traces cover one model, one eviction policy, $B{=}1$ and
-the source GPU only. \emph{Statistics.} H2 rests on 8 held-out traces per
-target (28 scored cells at the tight budget, 56 at the loose one), and
-horizons of one trace share a prefix, so the cells are correlated. Payback
-counts assume the evaluated mix recurs. \emph{Budget.} $\Mbud$ assumes a
-24\,GiB model envelope even on the 16\,GB card, by design. \emph{Profiling.}
-Without hardware counters (F11) we cannot report DRAM traffic, only kernel
-times. \emph{Controller cost.} The controller's own decision time is
-recorded as zero in all runs; it is a table lookup over two candidates, but
-we did not time it separately.
+We replay attention only, so by Amdahl's law our gains bound rather than
+predict end-to-end decode time. Small cells are partly host-bound on rented
+hosts (F4, F7), which is why we speak of platforms rather than GPUs.
+Calibration and held-out traces are synthetic; real traces cover one model,
+one eviction policy, $B{=}1$ and the source GPU. H2 rests on 8 held-out
+traces per target (28 and 56 scored cells), whose horizons share prefixes.
+$\Mbud$ assumes a 24\,GiB envelope even on the 16\,GB card, by design.
+Without hardware counters (F11) we report kernel times, not DRAM traffic,
+and the controller's own decision time was not measured separately.

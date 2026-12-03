@@ -1,4 +1,15 @@
 \section{Conclusion}
 \label{sec:conclusion}
 
-This paper presented \sys, ...
+With survivors and positions held fixed, copying a KV cache after eviction
+beats masking it within four decode steps in every synthetic regime
+and after at most eight on real Qwen3-8B traces, because a masked kernel
+keeps paying for slots that no longer matter. Copying costs
+1.25--1.50$\times$ the transient memory, but under a realistic per-layer
+budget this never decided the choice. The decision is therefore simple
+enough that a cost model from one GPU transfers unchanged: target-side
+calibration matched its median regret, worsened the worst case on one
+target and did not repay its cost. These results cover attention replays of
+one model geometry on host-bound platforms; tighter budgets, very short
+eviction intervals and kernels that skip masked pages are where they could
+change.

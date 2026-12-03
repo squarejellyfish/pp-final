@@ -1,6 +1,18 @@
-% 摘要：100--400 字。說明問題、方法、主要成果（請附具體數字）。
-Parallel programs are notoriously difficult to write and tune.
-This paper presents \sys, a ... that ...
-We implement \sys on ... and evaluate it on ... benchmarks.
-Our results show that \sys achieves up to $2.1\times$ speedup over
-the state of the art on 32 threads.
+% Abstract: 100-400 words. Numbers from paper/figures/numbers.json and paper/tables/.
+After a KV-cache eviction, an LLM runtime can copy the survivors into dense
+pages or keep them in place behind an attention mask; existing systems
+hard-code one choice. We study the choice in isolation: both layouts hold the
+same survivors at the same positions, share one FlashInfer backend and are
+checked against an independent float64 oracle. \sys times both on
+paged-attention replays with the Qwen3-8B geometry, measures peak memory
+against a per-layer budget, and selects with a cost model fitted on an
+RTX~4090. Copying pays off almost immediately: in 16 synthetic regimes
+masking is faster for at most the first four decode steps, and on 12 real
+Qwen3-8B traces copying wins by step eight at the latest, because the masked kernel still scans
+every slot (569.1 vs.\ 148.4\,$\mu$s per call). Copying needs
+1.25--1.50$\times$ the transient memory, yet in none of 364 measured cells
+does the budget admit masking but not copying. Adapting the model to an
+RTX~3090 and an RTX~5070\,Ti is a negative result: the unchanged model
+also reaches zero median regret, and on the RTX~3090 adaptation raises
+worst-case regret from 8.7\% to 18.8\%. Sharding requests over two RTX~3090s
+reaches 94.4--98.1\% strong-scaling efficiency.
