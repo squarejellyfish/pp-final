@@ -1,0 +1,20 @@
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\multicolumn{5}{@{}l}{\emph{Synthetic dev}} \\
+$B$, $L$ & 25\%, cl. & 25\%, sc. & 50\%, cl. & 50\%, sc. \\
+\midrule
+1, 8K & P2 & $\cdot$ & X8$^{\mathrm{m}1}$ & $\cdot$ \\
+1, 32K & A1 & A1 & $\cdot$ & X2$^{\mathrm{m}1}$ \\
+1, 64K & A1 & $\cdot$ & X2$^{\mathrm{m}1}$ & X2$^{\mathrm{m}1}$ \\
+4, 8K & P2 & X2$^{\mathrm{m}1}$ & X4$^{\mathrm{m}1}$ & $\cdot$ \\
+4, 32K & $\cdot$ & A1 & $\cdot$ & X4$^{\mathrm{m}1}$ \\
+4, 64K & $\cdot$ & A1 & X4$^{\mathrm{m}1,2}$ & X4$^{\mathrm{m}1,2}$ \\
+\midrule
+\multicolumn{5}{@{}l}{\emph{Real Qwen3-8B} ($B=1$)} \\
+Layer & 8K, 25\% & 8K, 50\% & 32K, 25\% & 32K, 50\% \\
+\midrule
+0 & P2 & X8$^{\mathrm{m}1}$ & A1 & X2$^{\mathrm{m}1}$ \\
+17 & P2 & X8$^{\mathrm{m}1,2}$ & A1 & X2$^{\mathrm{m}1}$ \\
+35 & P2 & X8$^{\mathrm{m}1,2}$ & A1 & X2$^{\mathrm{m}1}$ \\
+\bottomrule
+\end{tabular}

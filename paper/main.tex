@@ -1,0 +1,193 @@
+%% ======================================================================
+%%  PPoPP Paper Template (ACM SIGPLAN, acmart sigplan, 10pt, two-column)
+%%  Based on acmart v2.20 (2026/08/16)
+%%
+%%  使用方式請見 README.md
+%%  PPoPP 規範重點：
+%%    * acmart + sigplan 選項 + 10pt 字級（雙欄）
+%%    * 正文（含圖表）最多 10 頁，參考文獻不計頁數、不限長度
+%%    * 雙盲審查：不得出現作者姓名、單位；引用自己的研究請用第三人稱
+%%    * 不可附 appendix（補充資料另以 PDF/ZIP 上傳）
+%%    * 不可調整版面（vspace、邊界、行距、欄距等）
+%%    * 圖說（caption）字級 >= 9pt；圖表內文字 >= 8pt
+%%    * 參考文獻需列出所有作者（不可 et al.）、年份與出版處
+%% ======================================================================
+
+%% ---------------- 模式切換：只需改這一行 ----------------
+%%   true  = 投稿版（匿名、有行號、有頁碼、不印 CCS/ACM Reference）
+%%   false = Camera-ready 最終版（錄取後使用）
+\newif\ifsubmission
+\submissiontrue
+%\submissionfalse
+%% --------------------------------------------------------
+
+\ifsubmission
+  %% 投稿版：NTU-PP-MiniConf 2026 要求行號，故加 review 選項
+  \documentclass[sigplan,10pt,anonymous,review]{acmart}
+  \settopmatter{printfolios=true,printccs=false,printacmref=false}
+  %% NTU-PP-MiniConf: no venue/copyright block in the first-page footnote
+  \renewcommand\footnotetextcopyrightpermission[1]{}
+\else
+  %% Camera-ready：ACM 寄來的 rights 資訊請填在下方
+  \documentclass[sigplan,10pt]{acmart}
+\fi
+
+%% ---------------- 會議資訊 ----------------
+%% 投稿時保持預設即可；錄取後依 ACM rights 確認信修改
+\acmConference[PPoPP '27]{The 32nd ACM SIGPLAN Annual Symposium on
+  Principles and Practice of Parallel Programming}{March 20--24, 2027}
+  {Salt Lake City, UT, USA}
+\acmYear{2027}
+
+\ifsubmission
+  \setcopyright{none}
+  \acmISBN{}
+  \acmDOI{}
+\else
+  %% ↓↓↓ 以下請換成 ACM rights 表單完成後提供的內容 ↓↓↓
+  \setcopyright{cc}
+  \setcctype{by}
+  \copyrightyear{2027}
+  \acmBooktitle{The 32nd ACM SIGPLAN Annual Symposium on Principles and
+    Practice of Parallel Programming (PPoPP '27), March 20--24, 2027,
+    Salt Lake City, UT, USA}
+  \acmISBN{978-x-xxxx-xxxx-x/2027/03}
+  \acmDOI{10.1145/nnnnnnn.nnnnnnn}
+\fi
+
+%% ---------------- 常用套件 ----------------
+%% acmart 已載入 graphicx, xcolor, hyperref, amsmath 等，勿重複設定版面
+\usepackage{booktabs}     % 正式表格（\toprule \midrule \bottomrule）
+\usepackage{subcaption}   % 子圖
+\usepackage{listings}     % 程式碼
+\usepackage{xspace}
+\usepackage{tikz}        % Figure 1
+\usetikzlibrary{arrows.meta,calc}
+\usepackage{array}        % 置中固定寬欄（Table 1）
+\usepackage{xurl}         % long source-code URLs in the references may break anywhere
+\usepackage{colortbl}     % 表格列底色（Table 1）
+\definecolor{groupbg}{gray}{0.90}
+\definecolor{ourrow}{RGB}{222,235,250}
+\newcolumntype{C}{>{\centering\arraybackslash}p{1.2cm}}
+\newcolumntype{L}{>{\raggedright\arraybackslash}p{2.6cm}}
+\newcolumntype{D}{>{\raggedright\arraybackslash}p{5.6cm}}
+\newcolumntype{R}{>{\raggedright\arraybackslash}p{3.85cm}}
+\newcommand{\yes}{\ensuremath{\checkmark}}
+\newcommand{\no}{\ensuremath{\times}}
+%% 分組標題列：灰底、粗斜體、跨全部 6 欄
+\newcommand{\grouprow}[1]{\rowcolor{groupbg}\multicolumn{6}{l}{\textbf{\textit{#1}}}\\}
+\graphicspath{{figures/}}
+
+\lstset{
+  basicstyle=\ttfamily\small,   % 程式碼不要小於 8pt
+  columns=fullflexible,
+  keepspaces=true,
+  numbers=left,
+  numberstyle=\scriptsize,
+  numbersep=5pt,
+  xleftmargin=1.5em,       % keep listing numbers inside the column,
+  framexleftmargin=1.5em,  % clear of the review line numbers
+  frame=tb,
+  captionpos=b,
+}
+
+%% 自訂巨集
+\newcommand{\sys}{\textsc{CopyKeep}\xspace}   % 系統名稱（可再更改）
+\newcommand{\Lorig}{L^{\mathrm{orig}}}
+\newcommand{\Lkept}{L^{\mathrm{kept}}}
+\newcommand{\Stok}{S_{\mathrm{tok}}}
+\newcommand{\Mbud}{M_{\mathrm{budget}}}
+\newcommand{\Ccal}{C_{\mathrm{cal}}}
+\newcommand{\compact}{\textsf{Compact}\xspace}
+\newcommand{\masked}{\textsf{Masked}\xspace}
+%% TODO 標記：投稿前請確認 PDF 中已沒有紅字
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+
+\bibliographystyle{ACM-Reference-Format}
+%\citestyle{acmauthoryear}   % 若要改用 author-year 引用格式
+
+% Third line-breaking pass for paragraphs that would otherwise overflow
+% the column; paragraphs that already break cleanly are unaffected.
+\setlength{\emergencystretch}{1.5em}
+
+\begin{document}
+
+\title{Copy or Keep? Cost-Aware KV-Cache Compaction Across Commodity GPUs}
+
+%% ---------------- 作者資訊 ----------------
+%% 投稿版中 anonymous 選項會自動隱藏作者，但仍請填寫正確資訊，
+%% 錄取後切換為 camera-ready 即會顯示。
+\author{First Author}
+\orcid{0000-0000-0000-0000}
+\affiliation{%
+  \institution{University Name}
+  \department{Department of Computer Science}
+  \city{City}
+  \country{Taiwan}
+}
+\email{first.author@example.edu}
+
+\author{Second Author}
+\orcid{0000-0000-0000-0000}
+\affiliation{%
+  \institution{University Name}
+  \city{City}
+  \country{Taiwan}
+}
+\email{second.author@example.edu}
+
+%% ---------------- 摘要（100–400 字） ----------------
+\begin{abstract}
+\input{sections/abstract}
+\end{abstract}
+
+%% ---------------- CCS 與關鍵字（camera-ready 時需要） ----------------
+%% 到 https://dl.acm.org/ccs 產生後貼上
+\begin{CCSXML}
+<ccs2012>
+   <concept>
+       <concept_id>10010147.10010169</concept_id>
+       <concept_desc>Computing methodologies~Parallel computing methodologies</concept_desc>
+       <concept_significance>500</concept_significance>
+   </concept>
+</ccs2012>
+\end{CCSXML}
+\ccsdesc[500]{Computing methodologies~Parallel computing methodologies}
+
+\keywords{KV cache, LLM inference, GPU memory management, paged attention, cost models, performance portability}
+
+\maketitle
+
+%% NTU-PP-MiniConf: no venue string in the running header/footer.
+\ifsubmission
+  \makeatletter
+  \fancypagestyle{standardpagestyle}{\fancyhf{}%
+    \fancyhead[L]{\ACM@linecountL}\fancyhead[R]{\ACM@linecountR}%
+    \fancyfoot[C]{\footnotesize\thepage}}
+  \fancypagestyle{firstpagestyle}{\fancyhf{}%
+    \fancyhead[L]{\ACM@linecountL}\fancyhead[R]{\ACM@linecountR}%
+    \fancyfoot[C]{\footnotesize\thepage}}
+  \makeatother
+  \pagestyle{standardpagestyle}
+  \thispagestyle{firstpagestyle}
+\fi
+
+\input{sections/introduction}
+\input{sections/related}
+\input{sections/problem}
+\input{sections/method}
+\input{sections/evaluation}
+\input{sections/conclusion}
+
+%% 致謝：投稿版會自動隱藏（anonymous）。
+%% PPoPP 規定：若使用生成式 AI 協助撰寫文字、程式、圖表，須在此揭露。
+\begin{acks}
+Generative AI tools were used to help draft the specification, the analysis
+scripts, the figures and parts of the text. The authors reviewed all text and
+checked every reported number against the frozen result files.
+\end{acks}
+
+\bibliography{references}
+
+%% PPoPP 不允許 appendix，請勿在此加入 \appendix。
+\end{document}

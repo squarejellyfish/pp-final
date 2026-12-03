@@ -1,0 +1,169 @@
+\section{Problem Statement}
+\label{sec:problem}
+
+\subsection{Setting and Equivalence Contract}
+\label{sec:problem:setting}
+
+Consider one transformer layer with $n_q$ query heads, $n_{kv}$ KV heads
+(grouped-query attention with group size $G=n_q/n_{kv}$) and head dimension
+$d$, serving a batch of $B$ requests from a paged KV cache with page size
+$P$ tokens. Throughout the paper we use the Qwen3-8B attention geometry
+$n_q=32$, $n_{kv}=8$, $d=128$, $P=16$, so one token occupies
+$\Stok = 2 \cdot n_{kv} \cdot d \cdot 2\,\mathrm{B} = 4$\,KiB of 16-bit K
+and V. Request $b$ has $\Lorig_b$ cached tokens. At an eviction event a
+frozen policy returns a sorted survivor set
+$\mathcal{K}_b \subseteq \{0,\dots,\Lorig_b-1\}$ of token IDs with
+$\Lkept_b = |\mathcal{K}_b|$, and the retention ratio is
+$r = \sum_b \Lkept_b / \sum_b \Lorig_b$. Let
+$N^{\mathrm{orig}} = \sum_b \Lorig_b$ and $N^{\mathrm{kept}} = \sum_b \Lkept_b$.
+For the next $H$ decode steps, each request appends one new $(K,V)$ token
+and issues one query ($q_{\mathrm{len}}=1$). Queries and keys arrive
+\emph{already rotated} at their original logical positions~\cite{su2021roformer},
+and attention applies no further positional transform.
+
+Each token carries four coordinates that must never be confused:
+an immutable \emph{token ID}; its \emph{logical position} (the RoPE position
+its key was rotated at); its \emph{sequence slot} (its index in request
+$b$'s logical KV sequence); and its \emph{physical location}
+$(\mathit{page}, \mathit{offset})$ in the shared page pool, obtained from the
+request's page table. Token ID and logical position never change. Slot and
+physical location change under compaction.
+
+\paragraph{Two storage layouts.}
+After the event, the runtime must pick one of two layouts $S$.
+\begin{itemize}
+  \item \compact (copy): gather the surviving K and V vectors, in order,
+    into newly allocated pages, so the survivors occupy slots
+    $0,\dots,\Lkept_b-1$. Appends land at slot $\Lkept_b+t-1$, and attention
+    runs without a mask. The old pages are released only after the copy
+    completes.
+  \item \masked (keep): leave every token in its slot, and attach a boolean
+    visibility mask whose entry for slot $j$ is true iff the token in slot
+    $j$ survived and its logical position does not exceed the query's.
+    Appends land at slot $\Lorig_b+t-1$ with a true mask bit. No page is
+    freed.
+\end{itemize}
+
+\paragraph{Equivalence.}
+Both layouts consume bit-identical queries, survivor K/V payloads, survivor
+IDs, logical positions and append payloads. For every step $t \le H$ and
+every request, both must compute
+\begin{equation}
+  O_{b,t} = \mathrm{softmax}\!\Big(\tfrac{q_{b,t} K_{\mathcal{V}_{b,t}}^{\top}}{\sqrt{d}}\Big) V_{\mathcal{V}_{b,t}},
+  \label{eq:attn}
+\end{equation}
+where $\mathcal{V}_{b,t}$ is the set of tokens visible at query time
+(survivors plus the tokens appended so far, subject to the declared
+query/append order). If $\mathcal{V}_{b,t}=\emptyset$, we define
+$O_{b,t}=\mathbf{0}$. Consequently the two layouts can differ only in time
+and memory. Outputs agree up to the floating-point reassociation of the
+backend, and the copied K/V payload is bit-exact.
+
+\subsection{Cost and Memory}
+\label{sec:problem:cost}
+
+For layout $S$ and horizon $H$, the total replay cost is
+\begin{equation}
+  T(S,H) = M_0(S) + \sum_{t=1}^{H} \big( m(S,t) + A(S,t) \big) + T_{\mathrm{ctrl}},
+  \label{eq:total}
+\end{equation}
+where $M_0$ is the one-time maintenance after the event (index translation,
+payload gather and metadata for \compact; mask construction for \masked;
+and the backend's \texttt{plan} call in both), $m(S,t)$ is the per-step
+maintenance (append, mask update, re-planning as the cache grows),
+$A(S,t)$ is the attention time at step $t$, and $T_{\mathrm{ctrl}}$ is the
+controller's overhead.
+
+The two layouts trade these terms against each other. Ignoring tile- and
+page-level skipping (\S\ref{sec:eval:disc}), step $t$ of \compact must read
+at least
+$(N^{\mathrm{kept}}+Bt)\Stok$ bytes of KV, while \masked reads
+$(N^{\mathrm{orig}}+Bt)\Stok$ bytes plus the mask. In exchange, \compact pays
+$M_0$ for a gather that moves about $2N^{\mathrm{kept}}\Stok$ bytes. Because
+$A(S,t)$ grows with $t$ and both $M_0$ and $A$ include fixed launch and
+planning overheads, the cumulative difference
+\begin{equation}
+  \Delta T(H) = T(\masked,H) - T(\compact,H)
+  \label{eq:delta}
+\end{equation}
+need not change sign only once. A single break-even ratio
+$H^\ast = \Delta M_0 / \Delta A$, the extra one-time cost of copying,
+$M_0(\compact)-M_0(\masked)$, over the per-step time it saves, is valid
+only when that saving is constant and exceeds the measurement noise.
+
+Peak memory also differs. Let $R(L) = \lceil L/P \rceil P$ denote the
+page-rounded capacity. Then
+\begin{align}
+  M_{\mathrm{peak}}(\masked,H)  &= \textstyle\sum_b R(\Lorig_b+H)\,\Stok + M_{\mathrm{mask}} + M_{\mathrm{fix}}, \label{eq:mem-masked}\\
+  M_{\mathrm{peak}}(\compact,H) &= \textstyle\sum_b \big(R(\Lorig_b) + R(\Lkept_b+H)\big)\Stok \nonumber\\
+    &\quad + M_{\mathrm{idx}} + M_{\mathrm{scr}} + M_{\mathrm{fix}}, \label{eq:mem-compact}
+\end{align}
+where $M_{\mathrm{mask}}$ is the visibility mask, $M_{\mathrm{idx}}
+\approx 8N^{\mathrm{kept}}$\,bytes holds the translated source and
+destination indices, $M_{\mathrm{scr}}$ is gather scratch, and
+$M_{\mathrm{fix}}$ collects query/output buffers, page metadata, plan
+buffers and allocator slack. $M_{\mathrm{scr}}$ ranges from $0$ (direct gather into consecutive
+destination pages) to $N^{\mathrm{kept}}\Stok$ (when the temporaries for K
+and V coexist). Out-of-place compaction is therefore transiently \emph{more}
+expensive than masking, even though its steady state is smaller.
+
+\subsection{Decision and Transfer Problems}
+\label{sec:problem:decision}
+
+\paragraph{Problem 1 (memory-feasible layout selection).}
+Given workload features $x = (B, \{\Lorig_b\}, \{\Lkept_b\}, \text{hole pattern})$,
+a horizon $H$ and a budget $\Mbud$, choose
+\begin{equation}
+  S^\ast(x,H) = \operatorname*{arg\,min}_{S \in \mathcal{F}(x,H)} T(S,H),
+  \label{eq:decision}
+\end{equation}
+where $\mathcal{F}(x,H) = \{S : M_{\mathrm{peak}}(S,H) \le \Mbud\}$,
+and report \textsc{Infeasible} if $\mathcal{F}=\emptyset$. The survivor set
+is never altered to restore feasibility. We ground $\Mbud$ in a real
+deployment. A 24\,GiB GPU holds Qwen3-8B's 15.26\,GiB of bfloat16 weights.
+With 1.74\,GiB reserved for runtime overhead,
+$\Mbud=(24-15.26-1.74)/36 \approx 0.194$\,GiB of KV memory remains per
+layer. $\Mbud$ bounds the \emph{incremental} bytes of one layer above a
+baseline taken after the CUDA context and the attention workspace exist.
+The workspace is excluded because all 36 layers of a real model share one
+workspace, so it is not a per-layer cost. Every term in
+Eqs.~\eqref{eq:mem-masked}--\eqref{eq:mem-compact} is counted. We pass the
+same $\Mbud$ on every GPU, including the 16\,GiB RTX~5070\,Ti, which
+cannot hold the weights plus the 1.74\,GiB reserve, so that all platforms
+solve the same decision problem.
+
+\paragraph{Problem 2 (cross-GPU transfer).}
+A cost model $\hat{T}_{\mathrm{src}}$ is fitted on a source GPU. On a
+target GPU, calibration may use $k=4$ predeclared configurations, costing
+$\Ccal$ seconds, the wall time of all calibration runs. The resulting policy $\pi$ should minimize the held-out
+relative regret
+\begin{equation}
+  \mathrm{Regret}(\pi,c) = \frac{T_{\mathrm{meas}}(\pi(c),c) - \min_{S\in\mathcal{F}(c)} T_{\mathrm{meas}}(S,c)}{\min_{S\in\mathcal{F}(c)} T_{\mathrm{meas}}(S,c)}
+  \label{eq:regret}
+\end{equation}
+over target traces $c$ never seen during calibration, with zero feasibility
+violations. Calibration is worthwhile against a cheaper policy $\beta$ only
+if it is repaid. The number of replays needed to repay it is
+\begin{equation}
+  N_{\mathrm{amort}} = \frac{\Ccal(\pi) - \Ccal(\beta)}{\overline{\Delta T}_{\mathrm{saved}}(\pi \text{ vs. } \beta)},
+  \label{eq:amort}
+\end{equation}
+which is infinite when the mean saving is not positive.
+
+\subsection{Hypotheses and Scope}
+\label{sec:problem:hyp}
+
+\textbf{H1:} across the regimes in \S\ref{sec:eval}, the paired difference
+$\Delta T(H)$ either shows a statistically resolved sign change in $H$ or
+resolves to single-arm dominance over the sampled horizons, and tight but
+realistic budgets make \compact infeasible where \masked remains feasible.
+\textbf{H2:} two-parameter-per-component adaptation from four configurations
+reaches a median held-out regret of at most 10\% with no feasibility
+violations, and outperforms fixed policies and bandwidth rescaling after
+$\Ccal$ is charged. If a fixed policy or bandwidth rescaling matches it, we
+report that negative result.
+
+We study one layer, one query per request per step, pre-rotated Q/K with no
+re-RoPE, a frozen eviction schedule and a known horizon $H$; whole-block
+eviction that changes the survivor set, online horizon prediction and
+serving throughput are out of scope.

@@ -1,0 +1,134 @@
+\section{Introduction}
+\label{sec:intro}
+
+Autoregressive decoding in large language models (LLMs) is limited by
+device memory. Every generated token re-reads the key/value (KV) cache of all
+preceding tokens. With grouped-query attention (GQA)~\cite{ainslie2023gqa} at the
+geometry of Qwen3-8B~\cite{qwen3_8b} (8 KV heads, head dimension 128, 36
+layers), one token occupies $4$\,KiB of 16-bit K and V per layer, so a
+single 32K-token request holds 4.5\,GiB of KV state. Paged KV
+management~\cite{kwon2023vllm} removes external fragmentation, and a large
+body of work reduces the cache itself by \emph{evicting} tokens that are
+unlikely to matter~\cite{zhang2023h2o,xiao2024streamingllm,li2024snapkv,
+mao2026triattention,su2026longflow,li2026confkv,chittyvenkata2025pagedeviction}.
+
+Eviction policies decide \emph{which} tokens survive. A separate question
+follows each eviction event and has received much less study: how
+should the runtime \emph{store} the survivors? There are two numerically
+equivalent options. A runtime can \emph{copy} the surviving K/V
+vectors into dense, contiguous pages (\compact). This frees the old pages and
+makes every later attention step scan only the survivors, but it pays for a
+gather, briefly holds the old and new caches together, and may need scratch
+space when destination pages are not contiguous. Alternatively, it can \emph{keep} the survivors in their original
+slots and mask the evicted slots before the softmax (\masked). This avoids
+the copy and the memory spike, but frees no physical page and makes every
+later step scan, and mask, the full original span. Existing systems take one
+side of this trade-off as a design constant. DiffKV~\cite{zhang2025diffkv},
+KV-Compress~\cite{rehg2024kvcompress} and Conf-KV~\cite{li2026confkv} always
+compact, and the TriAttention integration in
+TensorRT-LLM~\cite{nvidia2026trtllm} always compacts its dense layers.
+ThinKV~\cite{ramachandran2026thinkv} measures large gather overheads and
+avoids them with a custom masked kernel.
+
+Copying pays off only if
+enough later steps reuse the compacted cache, and that reuse horizon can
+depend on the context length, batch size, retention ratio, the spatial
+pattern of the holes, and the bandwidth and launch overheads of the
+platform. Memory can also overrule speed. A 24\,GiB card serving Qwen3-8B
+leaves about 0.194\,GiB of KV memory per layer (\S\ref{sec:problem:decision}).
+A 32K-token request with 50\% retention needs 0.127\,GiB in place, while
+out-of-place compaction peaks at 0.190\,GiB, only 4\,MiB under the budget
+(\S\ref{sec:eval:mem}).
+
+This paper studies the copy-or-keep decision in isolation. We fix the
+eviction policy and hold the inputs to the decision identical across both
+layouts: the surviving token identities, their order, their original logical
+positions (keys are \emph{not} re-rotated~\cite{su2021roformer}), the
+queries, and the append schedule. Any difference between the two arms is
+therefore a cost of physical layout and execution; the model's behavior is
+unchanged. We ask two questions.
+\textbf{(Q1)} For identical survivors, in which regimes of context length,
+batch size, retention, hole pattern and reuse horizon $H$ does compaction
+beat masked in-place execution in total maintenance-plus-attention time, and
+when does a peak-memory budget rule compaction out?
+\textbf{(Q2)} Can a cost model fitted on one commodity GPU be moved to a
+different GPU with a small, fixed calibration budget, and still choose the
+better feasible layout once the full calibration cost is charged against it?
+
+\begin{figure*}[t]
+  \centering
+  \input{figures/overview}
+  \caption{Overview of \sys. (a) Both layouts consume the same frozen trace
+    and run on one shared backend; the controller picks a layout per event,
+    and a float64 oracle that shares no code with the GPU path checks the
+    outputs. (b) One request with $\Lorig=6$, survivors $\{0,2,5\}$ and
+    one appended token, drawn with $P=4$ for readability ($P=16$ in all
+    experiments). \compact gathers the survivors into a fresh page through
+    the old and new page tables; \masked keeps every page and hides the
+    evicted slots with a mask.}
+  \label{fig:overview}
+\end{figure*}
+
+We present \sys, a replay harness and cost-aware controller that answers
+these questions on commodity GDDR-class GPUs. Both layouts run on one shared
+paged-attention backend, the FlashAttention-2~\cite{dao2024flashattention2}
+(FA2) prefill path of FlashInfer~\cite{ye2025flashinfer}, with and without
+a custom mask. The compact
+path is a parallel gather that translates every survivor through both a
+source and a destination page table, so it stays correct for ragged
+batches, permuted physical pages and repeated evictions. The controller
+compares full cumulative cost curves, filters out layouts whose modeled
+peak memory exceeds the budget, and reports every crossing between the two
+curves. To move to a new GPU, \sys freezes the source model and fits one
+scale and one intercept per cost component from four predeclared
+calibration configurations, whose cost is charged to the controller. Figure~\ref{fig:overview} shows the system and the two
+layouts on a small example.
+
+On an RTX~4090, \masked is statistically faster only within the first two
+steps after an event, by at most $1.72\times$. From $H=8$ on, \compact is
+faster in all 28 synthetic and real regimes, and at $H=64$ it reduces
+cumulative replay time by $1.66$--$3.73\times$. The RTX~3090 and
+RTX~5070\,Ti agree in sign, also in GPU time. When survivors fill whole
+pages, we estimate that a third option, remapping the page table without
+copying, would beat both layouts (\S\ref{sec:eval:disc}). With a contiguous
+allocator, the tight budget never separates the two layouts in our matrix:
+cells either fit for both or for neither. Q2 has a negative answer: the
+adapted controller reaches zero median regret, but the unadapted RTX~4090
+model and simple bandwidth rescaling do too, so the calibration cost is
+never repaid on the RTX~3090.
+
+This paper makes the following contributions:
+\begin{itemize}
+  \item \textbf{Problem isolation.} We formulate post-eviction KV layout as
+    a choice between two equivalent storage strategies for identical
+    survivors at their original positions, with a peak-memory constraint
+    and a four-coordinate addressing contract (token ID, logical position,
+    sequence slot, physical page) (\S\ref{sec:problem}).
+  \item \textbf{A parallel compact/masked runtime and an independent
+    oracle.} We implement both layouts on a shared FlashInfer FA2 backend.
+    The compact path is a parallel gather with two-stage page-table
+    translation. A float64 CPU oracle that shares no code with the GPU path
+    checks nine fixtures, with two injected faults (a second rotary
+    position embedding, RoPE, and a wrong GQA head mapping) that must be
+    caught before any sweep (\S\ref{sec:method}).
+  \item \textbf{A memory-feasible, multi-crossing cost controller.} The
+    controller compares full cumulative cost curves rather than a single
+    break-even ratio, handles reverse and multiple crossings, and breaks
+    ties toward the layout with the lower peak memory
+    (\S\ref{sec:method:controller}).
+  \item \textbf{Low-rank cross-GPU adaptation with charged calibration.}
+    A source model fitted on an RTX~4090 is adapted to an RTX~3090 and a
+    desktop RTX~5070\,Ti with two parameters per cost component, and is
+    evaluated by held-out regret and by the replays needed to repay the
+    calibration cost (\S\ref{sec:method:adapt}).
+  \item \textbf{Crossover evidence and scaling.} A predeclared statistical
+    rule separates resolved crossovers from insufficient evidence on
+    synthetic and real Qwen3-8B traces, and we estimate when a page-table
+    remap would beat both layouts. We also report request-sharded scaling on
+    two identical RTX~3090s (\S\ref{sec:eval}).
+\end{itemize}
+
+All latencies are \emph{attention-replay} latencies of one layer's
+geometry, replayed across 36 layers per decode step; we do not measure
+serving throughput. By Amdahl's law~\cite{amdahl1967}, a replay-level gain
+is an upper bound on any full-model gain.

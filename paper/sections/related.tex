@@ -1,0 +1,109 @@
+\section{Background and Related Work}
+\label{sec:related}
+
+\begin{table*}[t]
+  \caption{Closest prior work, grouped by what the system does with the
+    surviving tokens after an eviction event, compared with \sys.
+    \emph{Same survivors}: the layouts are compared on an identical
+    retained token set. \emph{Layout choice}: the system chooses between
+    compaction and in-place masking under a peak-memory budget. \emph{HW
+    calibration}: a hardware cost model is transferred across GPUs.
+    TTFT/TPOT: time to first token / per output token.
+    \yes~yes; \no~no; --~not applicable; $^{\dagger}$predicts where activation and KV sparsity cross on a second GPU; makes no layout decision.}
+  \label{tab:related}
+  \footnotesize
+  \setlength{\tabcolsep}{5pt}
+  \begin{tabular}{LDCCCR}
+    \toprule
+    \textbf{Work} & \textbf{Storage action after eviction} &
+    \textbf{Same survivors} & \textbf{Layout choice} & \textbf{HW}\newline\textbf{calibration} &
+    \textbf{Reported metric / platform} \\
+    \midrule
+    \grouprow{Always compact (copy survivors into dense pages)}
+    DiffKV~\cite{zhang2025diffkv} & Parallel on-GPU compaction (prefix sum, unified pages, bidirectional page table) & \no & \no & \no & Mem.-mgmt.\ overhead, throughput; L40 \\
+    KV-Compress~\cite{rehg2024kvcompress} & Moves trailing tokens into earlier holes (\textsc{MoveCache}) to free blocks, per head & \no & \no & \no & vLLM throughput; L4, H100 \\
+    TriAttention~\cite{mao2026triattention,nvidia2026trtllm} & Batched in-place compaction, no re-RoPE; sliding-window layers masked by layer type & \no & \no & \no & Decode throughput; A100 \\
+    Conf-KV~\cite{li2026confkv} & Contiguous compaction at every step & \no & \no & \no & Per-step latency; H100 \\
+    \grouprow{Always keep (mask or overwrite in place)}
+    ThinKV~\cite{ramachandran2026thinkv} & A custom kernel masks evicted slots and overwrites them in place; never compacts & \no & \no & \no & TPOT, throughput; A100, H100 \\
+    LongFlow~\cite{su2026longflow} & Fused attention + scoring + single-slot overwrite & \no & \no & \no & Attention latency; A100 \\
+    \grouprow{Sidesteps the layout question}
+    PagedEviction~\cite{chittyvenkata2025pagedeviction} & Token-level pruning in prefill; drops whole blocks in decode (block-table update only) & \no & \no & \no & vLLM throughput; A100 \\
+    AsymCache~\cite{shi2026msa} & Lossless block eviction, recomputed on demand & -- & \no & \no & TTFT / TPOT; H20 \\
+    Lee et al.~\cite{lee2026crossover} & No compaction; byte-traffic model of activation vs.\ KV sparsity & -- & \no & \yes$^{\dagger}$ & Decode-latency crossing; A100, RTX A6000 \\
+    \midrule
+    \rowcolor{ourrow}
+    \textbf{\sys (ours)} & \textbf{Chooses compact or masked per event and horizon under a memory budget} & \yes & \yes & \yes & Attn.-replay time, peak memory, regret; RTX 4090, RTX 3090 and desktop RTX 5070\,Ti \\
+    \bottomrule
+  \end{tabular}
+\end{table*}
+
+\paragraph{Paged KV caches and attention backends.}
+vLLM's PagedAttention~\cite{kwon2023vllm} stores the KV cache in fixed-size
+physical pages indexed through per-request block tables, so a request's
+logical sequence need not be physically contiguous. FlashInfer~\cite{ye2025flashinfer}
+generalizes this to a block-sparse format and supplies paged prefill and
+decode kernels built on FlashAttention-style tiling~\cite{dao2024flashattention2}.
+Its batched paged \emph{prefill} wrapper accepts an arbitrary per-request
+boolean or bit-packed custom mask on the FA2 backend. Its paged \emph{decode}
+wrapper does not accept one. A block table alone cannot express arbitrary
+holes \emph{inside} a page, so in-place masked execution needs the
+mask-capable path. \sys therefore runs both layouts through the same FA2
+prefill wrapper (\S\ref{sec:method:attn}).
+
+\paragraph{KV eviction policies.}
+Eviction policies decide \emph{which} tokens to retain. They include
+score-based methods (H$_2$O~\cite{zhang2023h2o},
+SnapKV~\cite{li2024snapkv}), structural methods such as attention
+sinks~\cite{xiao2024streamingllm}, and recent reasoning-oriented methods
+(TriAttention~\cite{mao2026triattention}, LongFlow~\cite{su2026longflow},
+ThinKV~\cite{ramachandran2026thinkv}, Conf-KV~\cite{li2026confkv}).
+PagedEviction~\cite{chittyvenkata2025pagedeviction} prunes individual
+tokens during prefill, before they are paged, and evicts whole blocks during
+decode. Block eviction changes the retained set and so avoids the layout
+question in decode. AsymCache~\cite{shi2026msa} instead evicts whole cache
+blocks losslessly, recomputing them on demand, and its attention kernel
+reads the remaining non-contiguous segments. \sys starts after eviction,
+with the retained token IDs already fixed, and asks only how to store them.
+
+\paragraph{Physical compaction.}
+Several systems move survivors physically. DiffKV compacts on the GPU in
+parallel; a parallel prefix sum gives each attention head its own offset into
+a circular list of free pages~\cite[\S5.2--5.3]{zhang2025diffkv}. KV-Compress~\cite{rehg2024kvcompress} copies non-evicted entries
+from trailing blocks into holes in earlier blocks so that whole blocks can be
+freed. TensorRT-LLM's TriAttention manager~\cite{nvidia2026trtllm} packs move
+sources with a Triton kernel and compacts dense layers in place while keeping
+the original rotary embedding. Its sliding-window layers stay full length
+and masked, a choice made by layer type alone. Conf-KV~\cite{li2026confkv}
+compacts every step and reports the per-step compaction and metadata cost.
+In all four systems, compaction is a fixed design choice; none asks
+whether leaving the holes in place would have been cheaper.
+
+\paragraph{Avoiding compaction.}
+ThinKV~\cite{ramachandran2026thinkv} is the closest counterpoint. It
+quantifies the cost of gather-based compaction in a reasoning workload and
+replaces it with a custom kernel that masks evicted slots and overwrites
+them in place. Its measurements motivate our question but are tied to its
+own policy, its quantization, and datacenter GPUs with high-bandwidth
+memory. LongFlow~\cite{su2026longflow}
+likewise fuses scoring and overwrite into its attention kernel. These systems
+always mask. \sys treats masking and compaction as two arms of one decision,
+evaluated on identical survivors on a shared backend.
+
+\paragraph{Cost models and cross-GPU portability.}
+Ringlein et al.~\cite{ringlein2025portability} argue that GPU kernels need
+empirical tuning to be performance-portable, and transfer-learning
+autotuning~\cite{randall2023transfer} is an established paradigm. Lee et al.~\cite{lee2026crossover} use a
+byte-traffic model plus measured fixed costs to predict where activation
+sparsity and KV sparsity cross on a second GPU. Their study compares two
+sparsity mechanisms and does not consider physical compaction. We borrow the
+idea of a byte model with measured intercepts, apply it to a layout decision
+under a memory constraint, and count calibration time as a cost that the
+adapted model must repay.
+
+\paragraph{Summary.}
+Table~\ref{tab:related} summarizes the gap. Compaction, in-place masking
+and cross-GPU tuning each exist already. We measure how many decode steps
+repay a copy when both layouts hold the same survivors at their original
+positions under a memory budget, and whether that choice transfers across
+GPUs once calibration is charged.
