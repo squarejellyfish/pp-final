@@ -21,6 +21,9 @@ DEFAULT_TOLERANCES_BY_DTYPE: Dict[str, Tuple[float, float]] = {
 }
 QWEN3_8B_NUM_LAYERS = 36
 QWEN3_8B_WEIGHTS_GIB_BF16 = 15.26
+DEFAULT_LAYERS_PER_PLAN = QWEN3_8B_NUM_LAYERS
+DEFAULT_L2_FLUSH_MIB = 128.0
+DEFAULT_MAX_RING_MIB = 1024.0
 ALLOWED_OBS_ORDERS = ("query_before_append", "append_before_query")
 ALLOWED_CROSSING_OUTCOMES = (
     "resolved_crossover",
@@ -282,6 +285,30 @@ def qwen3_8b_per_layer_kv_budget_gib(
             f"No KV headroom for {weights_gib:.2f} GiB weights + {runtime_overhead_gib:.2f} GiB overhead in {vram_gib:.2f} GiB VRAM"
         )
     return avail / float(num_layers)
+
+
+def compute_pool_ring_size(
+    layers_per_plan: int,
+    active_pool_bytes: int,
+    l2_flush_bytes: int,
+    peak_per_slot_bytes: Optional[int] = None,
+    max_ring_bytes: int = int(DEFAULT_MAX_RING_MIB * (1 << 20)),
+) -> int:
+    """Choose K distinct KV pools for N-layer plan amortization so repeated layers stream from DRAM.
+
+    When ``layers_per_plan == 1`` or ``l2_flush_bytes <= 0``, returns ``1`` (no ring overhead, used
+    for unit tests and isolated single-layer peak-memory runs).  Otherwise picks the smallest
+    ``K <= layers_per_plan`` with ``K * active_pool_bytes >= l2_flush_bytes``, capped by
+    ``max_ring_bytes // peak_per_slot_bytes`` so small-VRAM targets (12 GiB laptop) stay safe.
+    """
+    if layers_per_plan < 1:
+        raise ContractError(f"layers_per_plan must be >= 1, got {layers_per_plan}")
+    if layers_per_plan == 1 or l2_flush_bytes <= 0 or active_pool_bytes <= 0:
+        return 1
+    needed = (l2_flush_bytes + active_pool_bytes - 1) // active_pool_bytes
+    slot_peak = active_pool_bytes if peak_per_slot_bytes is None else max(peak_per_slot_bytes, active_pool_bytes)
+    max_by_mem = max(1, max_ring_bytes // slot_peak) if max_ring_bytes > 0 and slot_peak > 0 else layers_per_plan
+    return max(1, min(layers_per_plan, needed, max_by_mem))
 
 
 def latency_csv_columns() -> Tuple[str, ...]:
