@@ -4,44 +4,41 @@
 \subsection{Overview}
 \label{sec:method:overview}
 
-\sys has four parts (Figure~\ref{fig:overview}a). (1) A deterministic \emph{trace layer} freezes every
-input to the decision: queries, initial K/V, survivor IDs, logical
-positions, the append schedule and the query/append order. Each trace has a
-content hash and belongs to exactly one split (\emph{dev}, \emph{cal} or
-\emph{held-out}). (2) Two \emph{layout adapters}, \compact and \masked,
-drive (3) a \emph{shared attention backend}. (4) A \emph{cost controller}
-picks the layout for each event. A float64 CPU oracle, written with no code
-shared with the GPU path, checks the outputs.
+\sys has four parts (Figure~\ref{fig:overview}a): (1) a deterministic
+\emph{trace layer} that freezes every input to the decision (queries,
+initial K/V, survivor IDs, logical positions, append schedule and order), with a content hash and one split (\emph{dev}, \emph{cal} or
+\emph{held-out}) per trace; (2) two \emph{layout adapters}, \compact and
+\masked, which drive (3) a \emph{shared attention backend}; and (4) a
+\emph{cost controller} that picks the layout per event. A float64 CPU oracle sharing no code with the GPU path checks the outputs.
 
 Traces come from two sources. Synthetic traces cover a grid of context
 length $L\in\{8\mathrm{K},32\mathrm{K},64\mathrm{K}\}$, batch
 $B\in\{1,4\}$, retention $r\in\{25\%,50\%\}$ and a \emph{clustered}
 (contiguous, page-aligned 256-token runs) or \emph{scattered} (uniform)
 survivor pattern.
-Real traces come from Qwen3-8B. We capture Q, K and V after the query/key
-normalization and RoPE, just before the cache write,
-for layers 0, 17 and 35, and select survivors with a SnapKV-style
+Real traces come from Qwen3-8B run on consecutive, non-overlapping excerpts
+of WikiText~\cite{merity2017pointer}, one prompt per context length. We
+capture Q, K and V after the query/key normalization and RoPE, just before
+the cache write, for layers 0, 17 and 35, so all real traces of one length share a prompt, and select survivors with a SnapKV-style
 policy~\cite{li2024snapkv} (4 sink tokens, the 32 most recent tokens, and
 the rest by attention mass from a 32-token observation window). Real traces
 exist only at the model's native lengths, 8K and 32K. The 64K cells are
 synthetic.
 
-Replaying a single layer once per step leaves the GPU idle while the host
-issues launches and plans. We therefore replay the layer geometry 36 times
-per decode step, matching Qwen3-8B's depth: gather, append and attention run
-for all 36 layers under one backend \texttt{plan} and one mask update, over
-a ring of pools large enough to defeat L2 reuse. Memory is still measured
-for one layer, the quantity $\Mbud$ bounds.
+Replaying one layer per step would leave the GPU idle while the host
+launches and plans, so we replay the layer geometry 36 times per decode
+step, matching Qwen3-8B's depth: gather, append and attention run for all
+36 layers under one backend \texttt{plan} and one mask update, over a ring
+of KV pools of at least 128\,MiB, beyond the 72\,MiB L2 of the RTX~4090.
+Memory is still measured for one layer, the quantity $\Mbud$ bounds.
 
 \subsection{Compact Path: Parallel Two-Stage Gather}
 \label{sec:method:compact}
 
 K and V live in two separate pools, \texttt{k\_pool} and \texttt{v\_pool},
 each of shape $[\mathit{pages}, P, n_{kv}, d]$ (FlashInfer's tuple NHD
-layout). Each pool therefore has a zero-copy flat view indexed by
-$\mathit{phys} = \mathit{page}\cdot P + \mathit{offset}$. A single 5-D
-buffer with an interleaved K/V axis has no such flat view, so we do not use
-one.
+layout). Each pool thus has a zero-copy flat view indexed by
+$\mathit{phys} = \mathit{page}\cdot P + \mathit{offset}$, unlike an interleaved 5-D K/V buffer.
 
 \paragraph{Index translation.}
 Compaction needs two translations per survivor: from token ID to a
@@ -50,8 +47,7 @@ First, each layout keeps its own \texttt{slot\_of[token\_id]} map, because
 once an eviction has happened the same token sits in different slots in the
 two layouts. For example, if a first
 event keeps IDs $\{0,2,5\}$, token 5 lives in slot~2 under \compact and in
-slot~5 under \masked. Survivors are therefore always named by token ID and
-resolved per layout. Second, source and destination slots go through
+slot~5 under \masked. Second, source and destination slots go through
 different page tables:
 \begin{equation*}
 \begin{aligned}
@@ -61,28 +57,30 @@ different page tables:
 \end{equation*}
 for the $k$-th survivor of request $b$ in slot $s$
 (Figure~\ref{fig:overview}b). A single global
-destination prefix would be wrong for ragged batches. With $P=16$ and
-$\Lkept = [5,16,21,1]$, a tight packing would start the requests at slots
-$[0,5,21,42]$, whereas page-granular allocation starts them at
-$[0,16,32,64]$ plus the append reserve. Writing to the global prefix would
-corrupt three of the four requests. Translation is an element-wise map over
+destination prefix would be wrong for ragged batches: with $P=16$ and
+$\Lkept = [5,16,21,1]$, tight packing starts the requests at slots
+$[0,5,21,42]$, but page-granular allocation at $[0,16,32,64]$ plus the
+append reserve, so three of four requests would be corrupted. Translation is an element-wise map over
 the $N^{\mathrm{kept}}$ survivors and moves about $8N^{\mathrm{kept}}$ bytes.
 We time it separately from the payload copy.
 
 \paragraph{Payload gather and work decomposition.}
-The payload copy is embarrassingly parallel. Each (survivor, plane) pair
-owns a disjoint $n_{kv} \times d$ destination tile, so the copy needs no
-atomics and no synchronization between thread blocks, and it moves
-$2N^{\mathrm{kept}}\Stok$ bytes of DRAM traffic (read plus write). Each
-request's destination pages are allocated consecutively, so we gather
-directly into that slice with a library gather
-(\texttt{index\_select(..., out=)}), which needs no scratch
-($M_{\mathrm{scr}}=0$). A scatter through permuted destination pages would
-need a temporary of $\tfrac12 N^{\mathrm{kept}}\Stok$ bytes per plane; we
-use it only to model a fragmented allocator (\S\ref{sec:eval:mem}). We
-planned a hand-written tiled copy kernel in case the library gather
-exceeded 15\% of replay time. It takes about 11\% of GPU time
-(\S\ref{sec:eval:prof}), so we keep the library gather.
+The payload copy is embarrassingly parallel. \emph{Decomposition:} each
+(survivor, plane) pair owns a disjoint $n_{kv} \times d$ destination tile,
+so the copy is a map with $O(N^{\mathrm{kept}}\Stok)$ work and constant
+depth that moves $2N^{\mathrm{kept}}\Stok$ bytes (read plus write).
+\emph{Mapping:} a request's destination pages are consecutive, so one
+library gather (\texttt{index\_select(..., out=)}) per request, plane and
+layer writes straight into them with 16-byte vector accesses and no
+scratch ($M_{\mathrm{scr}}=0$). \emph{Synchronization:} no atomics and none
+between thread blocks; stream order alone keeps the old pages until the
+copy ends. A scatter through permuted destination pages would need a
+temporary of $\tfrac12 N^{\mathrm{kept}}\Stok$ bytes per plane; we use it
+only to model a fragmented allocator (\S\ref{sec:eval:mem}). We planned a
+hand-written copy kernel in case the library gather exceeded 15\% of
+replay time. It takes 11\% of GPU time in the profiled cell and up to
+67\% of \compact's time at $H=1$ on clustered traces, but it already reaches 98\% of the device
+copy bandwidth (\S\ref{sec:eval:prof}), so we keep it.
 
 \paragraph{Memory lifecycle.}
 The destination pages, with capacity $R(\Lkept_b+H)$ per request, are
@@ -95,18 +93,14 @@ and appends go to slot $\Lkept_b+t-1$ in the reserved pages.
 \label{sec:method:masked}
 
 \masked touches no payload. After the event it builds a flattened, ragged
-boolean mask with one entry per (query, slot) pair. Entry $j$ is true iff
-slot $j$ holds a survivor and its logical position does not exceed the
-query's. At each step it sets the bit for the appended token. Visibility is
+boolean mask with one entry per (query, slot) pair, as defined in
+\S\ref{sec:problem:setting}, and at each step sets the bit for the
+appended token. Visibility is
 evaluated at query time from the current slots, so a request with no
 visible token yields a zero output row instead of NaN.
-We pass the \emph{boolean} mask. In our harness, the pre-packed bit mask of
-the installed FlashInfer (0.7.5.post1) gave wrong outputs for every $B>1$;
+We pass the \emph{boolean} mask. In our harness, the pre-packed bit mask of FlashInfer 0.7.5.post1 gave wrong outputs for every $B>1$;
 our diagnosis is that \texttt{plan} keeps its mask offsets
-(\texttt{mask\_indptr}) in bits while the kernel reads them as bytes. The
-boolean path packs the mask inside \texttt{plan}, and that
-packing synchronizes the host with the GPU on every call. Both costs are
-charged to \masked.
+(\texttt{mask\_indptr}) in bits while the kernel reads them as bytes. The boolean path packs the mask inside \texttt{plan}, which synchronizes the host with the GPU on every call; both costs are charged to \masked.
 
 \subsection{Shared Attention Backend}
 \label{sec:method:attn}
@@ -114,12 +108,10 @@ charged to \masked.
 Both layouts call the same FlashInfer batched paged-prefill wrapper with
 \texttt{backend="fa2"}, NHD layout, \texttt{causal=False} and
 \texttt{pos\_encoding\_mode="NONE"}, using a one-row query segment per
-request. \compact passes no mask. \masked passes its custom mask. The
-\texttt{plan} step is re-run whenever page metadata changes, and its cost is
+request; only \masked passes a mask. The \texttt{plan} step is re-run whenever page metadata changes, and its cost is
 charged to $m(S,t)$. The two calls instantiate different kernel templates
 (no mask vs.\ custom mask) of the same kernel family,
-\texttt{BatchPrefill}\allowbreak\texttt{WithPagedKVCacheKernel}, as our
-profiles confirm.
+\texttt{BatchPrefill}\allowbreak\texttt{WithPagedKVCacheKernel}.
 
 \subsection{Cost Model and Controller}
 \label{sec:method:controller}
@@ -128,10 +120,13 @@ profiles confirm.
 \sys predicts Eq.~\eqref{eq:total} from four components:
 $\hat{M}_0(\compact)$, $\hat{M}_0(\masked)$ and the per-step totals
 $\hat{s}(S,t) = \hat{m}(S,t) + \hat{A}(S,t)$ for both layouts. Each
-component is a non-negative ridge regression on physically motivated
-features: MiB copied or read (\S\ref{sec:problem:cost}), the number of
-kept tokens, the mask size, a scatter indicator, and the batch size, which
-captures per-request launch and planning overhead. Initial components are
+component is a non-negative ridge regression ($\lambda=10^{-3}$ on
+RMS-scaled columns) on an intercept and physically motivated features:
+MiB copied, kept tokens, a scatter indicator and $B$ for
+$\hat{M}_0(\compact)$; mask MiB and $B$ for $\hat{M}_0(\masked)$; and MiB
+read (\S\ref{sec:problem:cost}) and $B$ for $\hat{s}$, plus the scatter
+indicator for \masked. The batch size $B$ captures per-request launch and
+planning overhead. Initial components are
 fitted to the median initial maintenance of each trace. Each step component
 models one step and is fitted, with its features summed over the $H$
 steps, to the segment time minus initial maintenance at each nested
@@ -140,25 +135,24 @@ Eqs.~\eqref{eq:mem-masked}--\eqref{eq:mem-compact}.
 
 \paragraph{Decision rule.}
 The controller first filters by feasibility and then compares the
-\emph{full} predicted cumulative curves at the requested horizon. It never
-extrapolates from a single
-break-even ratio. For diagnosis, it also scans the horizons at which
+\emph{full} predicted cumulative curves at the requested horizon, never a
+single break-even ratio. For diagnosis, it also scans the horizons at which
 \emph{both} layouts fit the budget and emits a bracket
 $(h_i, h_{i+1}, \mathit{direction})$ wherever $\Delta\hat{T}$ changes
-resolved sign. Changes inside a noise band are ignored, so the scan reports
-standard crossings (\compact pays off later), reverse crossings and
-multiple crossings. Ties within the noise band go to the layout with the
-lower predicted peak memory.
+resolved sign, ignoring changes smaller than a noise band $\epsilon$, so
+the scan reports standard crossings (\compact pays off later), reverse
+crossings and multiple crossings. Ties within $\epsilon$ go to the layout
+with the lower predicted peak memory. All reported results use
+$\epsilon=0$, so only exact ties fall back to memory.
 
-Three regression tests gate every sweep. A \emph{standard} crossing
-($\Delta M_0=0.56$\,ms, $\Delta A=0.36$\,ms) must give
-$H^\ast=1.5556$ and the bracket $(1,2)$, and must pick \masked once a
-0.72\,GiB budget makes \compact infeasible. A \emph{reverse} crossing
-($\Delta M_0=-2.0$\,ms, $\Delta A=-0.5$\,ms) must give $H^\ast=4.0$ and break
-the tie at $H=4$ toward \masked. A \emph{multi-crossing} case with
-$\Delta T(1,2,3)=(+3,-7,+3)$\,ms must report both brackets.
+Three regression tests gate every sweep: a \emph{standard} crossing
+($\Delta M_0=0.56$, $\Delta A=0.36$\,ms) must give $H^\ast=1.5556$, the
+bracket $(1,2)$, and \masked once a 0.72\,GiB budget excludes \compact; a
+\emph{reverse} crossing ($-2.0$, $-0.5$\,ms) must give $H^\ast=4.0$ and
+break the tie at $H=4$ toward \masked; and $\Delta T(1,2,3)=(+3,-7,+3)$\,ms
+must report both brackets.
 
-\subsection{Low-Rank Cross-GPU Adaptation}
+\subsection{Two-Parameter Cross-GPU Adaptation}
 \label{sec:method:adapt}
 
 Four calibration configurations give each initial component only four
@@ -176,32 +170,33 @@ the workload space: (8K, $B{=}1$, 25\%, clustered), (64K, $B{=}4$, 50\%,
 clustered), (32K, $B{=}4$, 25\%, scattered) and (32K, $B{=}1$, 50\%,
 scattered). Before fitting, \sys checks that
 $[\hat{f}^{\,\mathrm{src}}_k(X_{\mathrm{cal}}), \mathbf{1}]$ has full column
-rank and logs its condition number. One exception arose in practice: on the
-RTX~4090 the masked initial cost is a constant of about 1\,ms, so the
-non-negative fit zeroes every feature weight of $\hat{M}_0(\masked)$ and the
-matrix has rank one by construction. For that component only, $s_k$ is
-pinned to 1 and only $\delta_k$ is fitted. All parameters are frozen before
+rank and logs its condition number. On the RTX~4090 the masked initial
+cost is a constant of about 1\,ms, so $\hat{M}_0(\masked)$ has no feature
+weight and this check fails by construction; for that component we pin
+$s_k=1$ and fit only $\delta_k$. All parameters are frozen before
 any held-out target trace is opened.
 
 We compare the adapted controller against four alternatives: always
 \compact, always \masked, the unadapted source model ($\Ccal=0$), and a
 rescaling of the bandwidth-dependent slopes by the ratio of measured
 device-to-device bandwidths. The hindsight-best feasible layout serves only
-as the bound in Eq.~\eqref{eq:regret}. Every policy is charged the full
-wall time of its calibration runs.
+as the bound in Eq.~\eqref{eq:regret}. The adapted policy is charged the
+full wall time of its calibration runs, and bandwidth rescaling a nominal
+1\,s for its copy benchmark.
 
 \subsection{Multi-GPU Request-Shard Scaling}
 \label{sec:method:scaling}
 
-Eviction events of independent requests share no state, so the replay
-partitions naturally by request across GPUs. With $N_g$ identical GPUs
-launched as one \texttt{torch.distributed} job (NCCL), rank $p$ owns a
-disjoint shard of requests, together with its own page pool, page tables,
-masks and controller decisions. The only communication is collecting
-outputs and timings at the end of a segment. We align ranks with a barrier
-before timing and stop the clock when the \emph{slowest} rank finishes
-collection, so the coordination cost $t_{\mathrm{coord}}$ is charged once to
-the segment time. For strong scaling, a fixed total of $B_{\mathrm{tot}}=8$
+\emph{Decomposition:} eviction events of independent requests share no
+state, so we split the replay by request; splitting one request across GPUs
+would instead move its KV between them. With $N_g$ identical GPUs launched
+as one \texttt{torch.distributed} job (NCCL), rank $p$ owns a disjoint shard
+of requests, together with its own page pool, page tables, masks and
+controller decisions. \emph{Communication:} all-gathers of outputs and
+timings at the end of a segment; no KV crosses NVLink.
+\emph{Synchronization:} a barrier aligns the ranks before timing, and the
+clock stops when the \emph{slowest} rank finishes collection, so the
+coordination cost $t_{\mathrm{coord}}$ is charged once to the segment time. For strong scaling, a fixed total of $B_{\mathrm{tot}}=8$
 requests (32K context, $r=0.25$, scattered, $H=16$) is split into $8/N_g$
 requests per GPU, and we report $S(N_g) = T(1)/T(N_g)$ and
 $E(N_g) = S(N_g)/N_g$. For weak scaling, each GPU holds 2 requests and we
