@@ -179,7 +179,7 @@ feature weight of $\hat{M}_0(\masked)$ and this check fails by construction; for
 $s_k=1$ and fit only $\delta_k$. All parameters are frozen before
 any held-out target trace is opened.
 
-We compare the adapted controller against four alternatives: always
+We compare the adapted controller against four predeclared alternatives: always
 \compact, always \masked, the unadapted source model ($\Ccal=0$), and a
 rescaling of the bandwidth-dependent slopes by the ratio of measured
 device-to-device bandwidths. The hindsight-best feasible layout serves only
@@ -214,9 +214,9 @@ if three conditions hold. First, the copied K/V payloads match bit-exactly,
 and the semantic IDs, positions and page metadata of each layout
 match their expected tables. Second, outputs agree with the oracle and
 across layouts to within $\mathrm{rtol}=\mathrm{atol}=2\times10^{-3}$ for
-float16 and $1.5\times10^{-2}$ for bfloat16, our primary type. Third, no
-NaN or Inf appears (\S\ref{sec:eval:setup} reports one real-trace
-exception). Nine fixtures, each run in both types, must pass before
+float16 and $1.5\times10^{-2}$ for bfloat16, our primary type
+(\S\ref{sec:eval:setup} reports one real-trace exception). Third, no
+NaN or Inf appears. Nine fixtures, each run in both types, must pass before
 any sweep. They cover a hand-computed example whose output is exactly 5.0,
 the full $32/8/128$ geometry with poison values in evicted slots, permuted
 pages, partial last pages, a ragged $B=4$ batch, a zero-to-one visible-token

@@ -1,13 +1,12 @@
 \section{Conclusion}
 \label{sec:conclusion}
 
-After a KV eviction on the RTX~4090, keeping the survivors behind a mask
-wins only within two decode steps, and copying them into dense pages wins
-from eight steps on, by up to $3.73\times$ over 64 steps; on the other two
-GPUs compaction also wins at 64 steps on every held-out trace. With a
-contiguous allocator, our derived per-layer budget never separated the two
-layouts. The source cost model transfers across GPUs without calibration;
-fitted adaptation brings no median gain, is never repaid on the RTX~3090
-and needs millions of replays on the RTX~5070\,Ti. Open questions are
-fragmented allocators, tile-skipping masked kernels, repeated evictions,
-unknown horizons, and full-model serving.
+After a KV eviction on the RTX~4090, masking wins only within two decode
+steps, and compaction wins from eight steps on, by up to $3.73\times$ over
+64 steps, because masking reads about $1/r$ times as many KV bytes; on the
+other two GPUs compaction also wins at 64 steps on every held-out trace.
+Despite compaction's 24--50\% higher peak, our derived budget never
+separated the layouts with a contiguous allocator. The source cost model transfers
+across GPUs without calibration; against the unadapted model, fitted
+adaptation brings no median gain, is never repaid on the RTX~3090 and needs
+millions of replays on the RTX~5070\,Ti.

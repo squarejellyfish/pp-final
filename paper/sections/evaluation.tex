@@ -11,7 +11,7 @@ profiling (E4), and the source model is fitted on it. The RTX~3090 and
 a desktop RTX~5070\,Ti are adaptation targets (E2). Scaling (E3) runs on a
 second host with two RTX~3090s connected by NVLink. All hosts use CUDA~12.8,
 PyTorch~2.11.0 and FlashInfer~0.7.5.post1. Source and targets sit in
-different hosts, and small cells are partly host-bound
+different hosts, and small cells are dominated by fixed per-step overheads
 (\S\ref{sec:eval:h1}), so cross-GPU comparisons compare
 \emph{platforms} (GPU plus host CPU).
 
@@ -69,7 +69,7 @@ every active device and excluding the one-time Qwen3-8B trace capture.
 \paragraph{Correctness.}
 All nine fixtures pass in both bfloat16 and float16 (18 of 18 cases), and
 both injected faults are detected, on the RTX~4090 and the RTX~3090 (two
-hosts each; Table~\ref{tab:platforms} omits a rented RTX~4090 used only for E0). Before timing, on every GPU, an untimed run checks every
+hosts each; Table~\ref{tab:platforms} omits a rented RTX~4090 used only for these fixtures). Before timing, on every GPU, an untimed run checks every
 trace for NaN or Inf and for layout agreement, and checks the 8K traces,
 the only ones with float64 oracle outputs, against the oracle. A check
 passes when every output element satisfies $|o-o_{\mathrm{ref}}| \le
@@ -92,8 +92,7 @@ below.
   \caption{Paired cumulative difference $\Delta T(H)=T(\masked,H)-T(\compact,H)$
     for the 16 synthetic dev regimes on the RTX~4090 (mean and pointwise 95\%
     bootstrap CI; symmetric-log axis; color: $(B,L)$; line style: survivor
-    pattern). Above zero, \compact is faster: at $r=25\%$ almost from the
-    first step, at $r=50\%$ after one or two steps.}
+    pattern). Above zero, \compact is faster.}
   \label{fig:crossover}
 \end{figure*}
 
@@ -124,8 +123,8 @@ timing half of H1 holds in 23 of the 28 regimes.
 
 \paragraph{Robustness.}
 Three checks test these statements. First, a two-sided Bonferroni
-correction over all 196 regime--horizon tests (200{,}000 resamples) keeps 15 of the 19 \masked wins, though 10--30
-pairs resolve such small tails poorly, and a paired $t$-test with the same
+correction over all 196 regime--horizon tests (200{,}000 resamples) keeps every \compact win from $H=8$ and 15 of the
+19 \masked wins, though 10--30 pairs resolve such small tails poorly, and a paired $t$-test with the same
 correction, which assumes roughly normal differences, keeps 13. The regime labels are
 less stable: a lost win at $H=1$ leaves a regime partially resolved, so the
 X/A/P counts become 13/7/8 and 11/5/12. Second, the four dev configurations
@@ -187,10 +186,10 @@ the transient peak of \compact is $1.24$--$1.50\times$ that of \masked, as
 Eq.~\eqref{eq:mem-compact} predicts. Under $\Mbud=0.194$\,GiB, 26 traces are
 feasible for both layouts at $H=64$ and 14 for neither. \emph{No trace is
 feasible only for \masked} at any sampled horizon (0 of 280 trace--horizon
-cells), so the capacity half of H1 is not observed with our headline
-gather. The margins are small: at 32K, $B=1$, 50\%, \compact peaks at
-0.190\,GiB against 0.127\,GiB for \masked, and the tightest feasible cell
-(8K, $B=4$, 50\%) peaks at 0.192\,GiB. The envelope appears with a fragmented allocator: in a pilot at 32K, $B=1$,
+cells), so H1's capacity half is not observed. The margins are small: at
+32K, $B=1$, 50\%, \compact peaks at 0.190\,GiB against 0.127\,GiB for
+\masked, so a reserve 0.2\,GiB larger would make this cell \masked-only,
+and the tightest feasible cell (8K, $B=4$, 50\%) peaks at 0.192\,GiB. The envelope appears with a fragmented allocator: in a pilot at 32K, $B=1$,
 50\%, a scatter gather into permuted pages raised the compact peak to
 0.221\,GiB, or 0.252\,GiB with coexisting K and V temporaries, both above
 $\Mbud$, so only \masked would fit.
@@ -224,7 +223,7 @@ or $2.8\times10^{6}$ and $5.5\times10^{6}$ if only its 125.3\,s of latency
 runs count. Against always-\masked, calibration is repaid after
 1.5--13.8 thousand replays, but always-\compact already has zero median
 regret, and keeping whenever $H\le 2$ reaches 89\% worst-case regret
-(the starred, post-hoc rule 0.2--18.8\%). H2 is therefore \emph{not} supported: the
+(Table~\ref{tab:h2}'s starred post-hoc rule reaches 0.2--18.8\%). H2 is therefore \emph{not} supported: the
 unadapted RTX~4090 model already picks the faster layout in 25 of 28
 tight-budget and 53 of 56 loose-budget cells on each target, and
 adaptation only trims the worst case on the RTX~5070\,Ti.
@@ -270,7 +269,7 @@ coordination cost never exceeds 1.15\,ms against segment times of
 
 \begin{table}[t]
   \caption{Request-shard scaling on RTX~3090s (NVLink), 32K, $r=25\%$,
-    $H=16$; median segment time (ms) over 10 runs, whose interquartile
+    scattered, $H=16$; median segment time (ms) over 10 runs, whose interquartile
     range stays below 1\% of the median.}
   \label{tab:scaling}
   \footnotesize
@@ -309,8 +308,8 @@ bandwidth in Table~\ref{tab:platforms}. Mask packing costs \masked only
 \paragraph{How much of the gap is the backend?}
 Part of the cost of \masked is this FlashInfer version's blocking mask
 packing (\S\ref{sec:method:masked}), which a non-blocking path or a custom
-kernel, as in ThinKV~\cite{ramachandran2026thinkv}, would remove. The larger part would remain, since the masked
-kernel reads every original slot (\S\ref{sec:eval:prof}). As a sensitivity
+kernel, as in ThinKV~\cite{ramachandran2026thinkv}, would remove. The larger part, reading every original slot
+(\S\ref{sec:eval:prof}), would remain unless a kernel skips masked tiles. As a sensitivity
 analysis, we drop every mask cost and hold the
 measured index, gather and attention-kernel times fixed. The break-even
 horizon (index-plus-gather time of \compact over the per-step difference in
