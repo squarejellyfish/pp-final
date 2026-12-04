@@ -82,16 +82,16 @@ $(N^{\mathrm{orig}}+Bt)\Stok$ bytes plus the mask. In exchange, \compact pays
 $M_0$ for a gather that moves about $2N^{\mathrm{kept}}\Stok$ bytes. If gather and attention ran at the same bandwidth, copying would pay
 off after $H_{\mathrm{bw}} = 2N^{\mathrm{kept}}/(N^{\mathrm{orig}}-N^{\mathrm{kept}})
 = 2r/(1-r)$ steps, 0.67 at $r=25\%$ and 2 at $r=50\%$. Because
-$A(S,t)$ grows with $t$ and both $M_0$ and $A$ include fixed launch and
+$A(S,t)$ grows with $t$ and both $M_0$ and $s=m+A$ include fixed launch and
 planning overheads, the cumulative difference
 \begin{equation}
   \Delta T(H) = T(\masked,H) - T(\compact,H)
   \label{eq:delta}
 \end{equation}
 need not change sign only once. A single break-even ratio
-$H^\ast = \Delta M_0 / \Delta A$, with $\Delta M_0 = M_0(\compact)-M_0(\masked)$
-the one-time cost of copying and $\Delta A = s(\masked,t)-s(\compact,t)$
-the per-step time it saves, where $s=m+A$, is valid only when $\Delta A$ is constant and exceeds the noise.
+$H^\ast = \Delta M_0 / \Delta s$, with $\Delta M_0 = M_0(\compact)-M_0(\masked)$
+the one-time cost of copying and $\Delta s = s(\masked,t)-s(\compact,t)$
+the per-step time it saves, is valid only when $\Delta s$ is constant and exceeds the noise.
 
 Peak memory also differs. Let $R(L) = \lceil L/P \rceil P$ denote the
 page-rounded capacity. Then
@@ -123,7 +123,7 @@ where $\mathcal{F}(x,H) = \{S : M_{\mathrm{peak}}(S,H) \le \Mbud\}$,
 and report \textsc{Infeasible} if $\mathcal{F}=\emptyset$. The survivor set
 is never altered to restore feasibility. We derive $\Mbud$ for a 24\,GiB
 GPU, which holds Qwen3-8B's 15.26\,GiB of bfloat16 weights. With an assumed
-1.74\,GiB runtime reserve, 7\,GiB of KV memory remain, or
+1.74\,GiB runtime reserve (a scenario parameter, not a measurement), 7\,GiB of KV memory remain, or
 $\Mbud=(24-15.26-1.74)/36 \approx 0.194$\,GiB per layer. $\Mbud$ bounds the \emph{incremental} bytes of one layer above a
 baseline taken after the CUDA context and the attention workspace exist.
 The workspace is excluded because all 36 layers share it. Every term in

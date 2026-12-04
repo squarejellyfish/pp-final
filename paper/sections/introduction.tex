@@ -72,14 +72,12 @@ FlashAttention-2~\cite{dao2024flashattention2} (FA2) prefill path of
 FlashInfer~\cite{ye2025flashinfer}, with and without a custom mask. The
 compact path is a parallel gather that translates every survivor through
 both a source and a destination page table, so it stays correct for ragged
-batches, permuted pages and repeated evictions. The controller compares
-full cumulative cost curves, filters out layouts that exceed the memory budget, and reports every crossing. To move to a new GPU, \sys
-freezes the source model and fits a scale and an intercept per cost component from four predeclared configurations, charging their cost to the controller.
+batches, permuted pages and repeated evictions.
 
 On an RTX~4090, \masked is statistically faster only within the first two
 steps after an event, by at most $1.71\times$ in median time. From $H=8$
 on, \compact is faster in all 28 synthetic and real regimes, and at $H=64$
-it reduces cumulative replay time by $1.66$--$3.73\times$. On the RTX~3090
+it is $1.66$--$3.73\times$ faster. On the RTX~3090
 and RTX~5070\,Ti, \compact is faster at $H=64$ on every held-out trace
 ($1.18$--$3.70\times$ and $1.79$--$3.79\times$), also in GPU time. When
 survivors fill whole

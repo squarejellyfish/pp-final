@@ -1,15 +1,13 @@
 \section{Conclusion}
 \label{sec:conclusion}
 
-\sys isolates the choice after a KV eviction: copy the survivors into
-dense pages or keep them behind a mask. On the RTX~4090, masking wins
-only within two decode steps of an event and compaction from eight steps
-on, by up to $3.73\times$ over 64 steps; on the other two GPUs compaction also wins at 64 steps on every held-out trace.
-Masking reads about $1/r$ times more KV and synchronizes the host every
-step. When survivors fill whole pages, we estimate that remapping the page
-table would beat both. Compaction raises the transient peak by 24--50\%,
-but with a contiguous allocator our derived per-layer budget never
-separated the two layouts. The source cost model transfers
-across GPUs without calibration, fitted adaptation does not pay off, and
-keeping for one or two steps is not a safe fixed rule. Open questions are fragmented allocators, tile-skipping masked
-kernels, repeated evictions, unknown horizons, and full-model serving.
+After a KV eviction on the RTX~4090, keeping the survivors behind a mask
+wins only within two decode steps, and copying them into dense pages wins
+from eight steps on, by up to $3.73\times$ over 64 steps; on the other two
+GPUs compaction also wins at 64 steps on every held-out trace. With a
+contiguous allocator, our derived per-layer budget never separated the two
+layouts. The source cost model transfers across GPUs without calibration;
+fitted adaptation brings no median gain, is never repaid on the RTX~3090
+and needs millions of replays on the RTX~5070\,Ti. Open questions are
+fragmented allocators, tile-skipping masked kernels, repeated evictions,
+unknown horizons, and full-model serving.

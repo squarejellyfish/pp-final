@@ -17,7 +17,7 @@ $B\in\{1,4\}$, retention $r\in\{25\%,50\%\}$ and a \emph{clustered}
 (contiguous, page-aligned 256-token runs) or \emph{scattered} (uniform)
 survivor pattern.
 Real traces come from Qwen3-8B run on consecutive, non-overlapping excerpts
-of WikiText~\cite{merity2017pointer}, one prompt per context length. We
+of WikiText~\cite{merity2017pointer} (\texttt{Salesforce/wikitext}), one prompt per context length. We
 capture Q, K and V after the query/key normalization and RoPE, just before
 the cache write, for layers 0, 17 and 35, so all real traces of one length share a prompt, and select survivors with a SnapKV-style
 policy~\cite{li2024snapkv} (4 sink tokens, the 32 most recent tokens, and
@@ -72,14 +72,16 @@ depth that moves $2N^{\mathrm{kept}}\Stok$ bytes (read plus write).
 \emph{Mapping:} a request's destination pages are consecutive, so one
 library gather (\texttt{index\_select(..., out=)}) per request, plane and
 layer writes straight into them with 16-byte vector accesses and no
-scratch ($M_{\mathrm{scr}}=0$). \emph{Synchronization:} no atomics and none
+scratch ($M_{\mathrm{scr}}=0$): 288 launches per event in
+\S\ref{sec:eval:prof}, which one batched gather would merge. \emph{Synchronization:} no atomics and none
 between thread blocks; stream order alone keeps the old pages until the
 copy ends. A scatter through permuted destination pages would need a
 temporary of $\tfrac12 N^{\mathrm{kept}}\Stok$ bytes per plane; we use it
 only to model a fragmented allocator (\S\ref{sec:eval:mem}). We planned a
 hand-written copy kernel in case the library gather exceeded 15\% of
-replay time. It takes 11\% of GPU time in the profiled cell and up to
-67\% of \compact's time at $H=1$ on clustered traces, but it already reaches 98\% of the device
+replay time. It takes 10.7\% of GPU time in the profiled cell and
+39--67\% of \compact's time at $H=1$ on clustered traces
+(\S\ref{sec:eval:disc}), but it already reaches 98\% of the device
 copy bandwidth (\S\ref{sec:eval:prof}), so we keep it.
 
 \paragraph{Memory lifecycle.}
@@ -100,7 +102,8 @@ evaluated at query time from the current slots, so a request with no
 visible token yields a zero output row instead of NaN.
 We pass the \emph{boolean} mask. In our harness, the pre-packed bit mask of FlashInfer 0.7.5.post1 gave wrong outputs for every $B>1$;
 our diagnosis is that \texttt{plan} keeps its mask offsets
-(\texttt{mask\_indptr}) in bits while the kernel reads them as bytes. The boolean path packs the mask inside \texttt{plan}, which synchronizes the host with the GPU on every call; both costs are charged to \masked.
+(\texttt{mask\_indptr}) in bits while the kernel reads them as bytes. The boolean path packs the mask inside \texttt{plan}, which synchronizes the host with the GPU on every call, a per-step
+serialization point; both costs are charged to \masked.
 
 \subsection{Shared Attention Backend}
 \label{sec:method:attn}
@@ -122,7 +125,7 @@ $\hat{M}_0(\compact)$, $\hat{M}_0(\masked)$ and the per-step totals
 $\hat{s}(S,t) = \hat{m}(S,t) + \hat{A}(S,t)$ for both layouts. Each
 component is a non-negative ridge regression ($\lambda=10^{-3}$ on
 RMS-scaled columns) on an intercept and physically motivated features:
-MiB copied, kept tokens, a scatter indicator and $B$ for
+MiB copied, kept tokens (proportional at fixed $\Stok$), a scatter indicator and $B$ for
 $\hat{M}_0(\compact)$; mask MiB and $B$ for $\hat{M}_0(\masked)$; and MiB
 read (\S\ref{sec:problem:cost}) and $B$ for $\hat{s}$, plus the scatter
 indicator for \masked. The batch size $B$ captures per-request launch and
@@ -146,9 +149,9 @@ with the lower predicted peak memory. All reported results use
 $\epsilon=0$, so only exact ties fall back to memory.
 
 Three regression tests gate every sweep: a \emph{standard} crossing
-($\Delta M_0=0.56$, $\Delta A=0.36$\,ms) must give $H^\ast=1.5556$, the
+($\Delta M_0=0.56$\,ms, $\Delta s=0.36$\,ms/step) must give $H^\ast=1.5556$, the
 bracket $(1,2)$, and \masked once a 0.72\,GiB budget excludes \compact; a
-\emph{reverse} crossing ($-2.0$, $-0.5$\,ms) must give $H^\ast=4.0$ and
+\emph{reverse} crossing ($-2.0$\,ms, $-0.5$\,ms/step) must give $H^\ast=4.0$ and
 break the tie at $H=4$ toward \masked; and $\Delta T(1,2,3)=(+3,-7,+3)$\,ms
 must report both brackets.
 
@@ -171,8 +174,8 @@ clustered), (32K, $B{=}4$, 25\%, scattered) and (32K, $B{=}1$, 50\%,
 scattered). Before fitting, \sys checks that
 $[\hat{f}^{\,\mathrm{src}}_k(X_{\mathrm{cal}}), \mathbf{1}]$ has full column
 rank and logs its condition number. On the RTX~4090 the masked initial
-cost is a constant of about 1\,ms, so $\hat{M}_0(\masked)$ has no feature
-weight and this check fails by construction; for that component we pin
+cost is a constant of about 1\,ms, so the non-negative fit zeroes every
+feature weight of $\hat{M}_0(\masked)$ and this check fails by construction; for that component we pin
 $s_k=1$ and fit only $\delta_k$. All parameters are frozen before
 any held-out target trace is opened.
 
@@ -197,7 +200,7 @@ timings at the end of a segment; no KV crosses NVLink.
 \emph{Synchronization:} a barrier aligns the ranks before timing, and the
 clock stops when the \emph{slowest} rank finishes collection, so the
 coordination cost $t_{\mathrm{coord}}$ is charged once to the segment time. For strong scaling, a fixed total of $B_{\mathrm{tot}}=8$
-requests (32K context, $r=0.25$, scattered, $H=16$) is split into $8/N_g$
+requests (32K context, $r=25\%$, scattered, $H=16$) is split into $8/N_g$
 requests per GPU, and we report $S(N_g) = T(1)/T(N_g)$ and
 $E(N_g) = S(N_g)/N_g$. For weak scaling, each GPU holds 2 requests and we
 report $E_w(N_g) = T(w_0,1)/T(N_g w_0,N_g)$.
@@ -212,7 +215,8 @@ and the semantic IDs, positions and page metadata of each layout
 match their expected tables. Second, outputs agree with the oracle and
 across layouts to within $\mathrm{rtol}=\mathrm{atol}=2\times10^{-3}$ for
 float16 and $1.5\times10^{-2}$ for bfloat16, our primary type. Third, no
-NaN or Inf appears. Nine fixtures, each run in both types, must pass before
+NaN or Inf appears (\S\ref{sec:eval:setup} reports one real-trace
+exception). Nine fixtures, each run in both types, must pass before
 any sweep. They cover a hand-computed example whose output is exactly 5.0,
 the full $32/8/128$ geometry with poison values in evicted slots, permuted
 pages, partial last pages, a ragged $B=4$ batch, a zero-to-one visible-token

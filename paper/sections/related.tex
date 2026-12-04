@@ -93,10 +93,7 @@ sparsity and KV sparsity cross on a second GPU. Their study compares two
 sparsity mechanisms and does not consider physical compaction. We borrow the
 idea of a byte model with measured intercepts, apply it to a layout decision
 under a memory constraint, and count calibration time as a cost that the
-adapted model must repay.
-
-\paragraph{Summary.}
-Table~\ref{tab:related} summarizes the gap: compaction, in-place masking
-and cross-GPU tuning exist, but no prior work measures how many decode steps repay a
-copy of the same survivors under a memory budget, or whether that choice
-transfers across GPUs once calibration is charged.
+adapted model must repay. Table~\ref{tab:related} summarizes the gap: no
+prior work measures how many decode steps repay a copy of the same
+survivors under a memory budget, or whether that choice transfers across
+GPUs once calibration is charged.
