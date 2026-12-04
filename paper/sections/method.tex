@@ -20,10 +20,8 @@ Real traces come from Qwen3-8B run on consecutive, non-overlapping excerpts
 of WikiText~\cite{merity2017pointer} (\texttt{Salesforce/wikitext}), one prompt per context length. We
 capture Q, K and V after the query/key normalization and RoPE, just before
 the cache write, for layers 0, 17 and 35, so all real traces of one length share a prompt, and select survivors with a SnapKV-style
-policy~\cite{li2024snapkv} (4 sink tokens, the 32 most recent tokens, and
-the rest by attention mass from a 32-token observation window). Real traces
-exist only at the model's native lengths, 8K and 32K. The 64K cells are
-synthetic.
+policy~\cite{li2024snapkv} (4 sink tokens, the 32 most recent, and the rest by attention mass from a 32-token observation window). Real traces
+exist only at the model's native lengths, 8K and 32K; 64K cells are synthetic.
 
 Replaying one layer per step would leave the GPU idle while the host
 launches and plans, so we replay the layer geometry 36 times per decode
@@ -78,11 +76,7 @@ between thread blocks; stream order alone keeps the old pages until the
 copy ends. A scatter through permuted destination pages would need a
 temporary of $\tfrac12 N^{\mathrm{kept}}\Stok$ bytes per plane; we use it
 only to model a fragmented allocator (\S\ref{sec:eval:mem}). We planned a
-hand-written copy kernel in case the library gather exceeded 15\% of
-replay time. It takes 10.7\% of GPU time in the profiled cell and
-39--67\% of \compact's time at $H=1$ on clustered traces
-(\S\ref{sec:eval:disc}), but it already reaches 98\% of the device
-copy bandwidth (\S\ref{sec:eval:prof}), so we keep it.
+custom copy kernel in case the gather exceeded 15\% of replay time. It takes 10.7\% of GPU time in the profiled cell and 39--67\% of \compact's time at $H=1$ on clustered traces, but already reaches 98\% of the copy bandwidth (\S\ref{sec:eval:prof}), so we keep it.
 
 \paragraph{Memory lifecycle.}
 The destination pages, with capacity $R(\Lkept_b+H)$ per request, are
@@ -100,10 +94,10 @@ boolean mask with one entry per (query, slot) pair, as defined in
 appended token. Visibility is
 evaluated at query time from the current slots, so a request with no
 visible token yields a zero output row instead of NaN.
-We pass the \emph{boolean} mask. In our harness, the pre-packed bit mask of FlashInfer 0.7.5.post1 gave wrong outputs for every $B>1$;
+We pass the \emph{boolean} mask. In our harness, the pre-packed bit mask of FlashInfer 0.7.5.post1 failed for every $B>1$;
 our diagnosis is that \texttt{plan} keeps its mask offsets
 (\texttt{mask\_indptr}) in bits while the kernel reads them as bytes. The boolean path packs the mask inside \texttt{plan}, which synchronizes the host with the GPU on every call, a per-step
-serialization point; both costs are charged to \masked.
+serialization point; \masked pays both costs.
 
 \subsection{Shared Attention Backend}
 \label{sec:method:attn}
@@ -112,9 +106,7 @@ Both layouts call the same FlashInfer batched paged-prefill wrapper with
 \texttt{backend="fa2"}, NHD layout, \texttt{causal=False} and
 \texttt{pos\_encoding\_mode="NONE"}, using a one-row query segment per
 request; only \masked passes a mask. The \texttt{plan} step is re-run whenever page metadata changes, and its cost is
-charged to $m(S,t)$. The two calls instantiate different kernel templates
-(no mask vs.\ custom mask) of the same kernel family,
-\texttt{BatchPrefill}\allowbreak\texttt{WithPagedKVCacheKernel}.
+charged to $m(S,t)$. Both calls instantiate templates of one kernel family, \texttt{BatchPrefill}\allowbreak\texttt{WithPagedKVCacheKernel}, without and with a custom mask.
 
 \subsection{Cost Model and Controller}
 \label{sec:method:controller}
@@ -148,11 +140,11 @@ crossings and multiple crossings. Ties within $\epsilon$ go to the layout
 with the lower predicted peak memory. All reported results use
 $\epsilon=0$, so only exact ties fall back to memory.
 
-Three regression tests gate every sweep: a \emph{standard} crossing
+Three tests gate every sweep: a \emph{standard} crossing
 ($\Delta M_0=0.56$\,ms, $\Delta s=0.36$\,ms/step) must give $H^\ast=1.5556$, the
 bracket $(1,2)$, and \masked once a 0.72\,GiB budget excludes \compact; a
 \emph{reverse} crossing ($-2.0$\,ms, $-0.5$\,ms/step) must give $H^\ast=4.0$ and
-break the tie at $H=4$ toward \masked; and $\Delta T(1,2,3)=(+3,-7,+3)$\,ms
+break the $H=4$ tie toward \masked; and $\Delta T(1,2,3)=(+3,-7,+3)$\,ms
 must report both brackets.
 
 \subsection{Two-Parameter Cross-GPU Adaptation}
@@ -175,9 +167,8 @@ scattered). Before fitting, \sys checks that
 $[\hat{f}^{\,\mathrm{src}}_k(X_{\mathrm{cal}}), \mathbf{1}]$ has full column
 rank and logs its condition number. On the RTX~4090 the masked initial
 cost is a constant of about 1\,ms, so the non-negative fit zeroes every
-feature weight of $\hat{M}_0(\masked)$ and this check fails by construction; for that component we pin
-$s_k=1$ and fit only $\delta_k$. All parameters are frozen before
-any held-out target trace is opened.
+feature weight of $\hat{M}_0(\masked)$ and the rank check fails; for that component we pin
+$s_k=1$ and fit only $\delta_k$. All parameters are frozen before any held-out trace is opened.
 
 We compare the adapted controller against four predeclared alternatives: always
 \compact, always \masked, the unadapted source model ($\Ccal=0$), and a

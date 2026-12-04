@@ -25,9 +25,7 @@ Each token carries four coordinates that must never be confused:
 an immutable \emph{token ID}; its \emph{logical position} (the RoPE position
 its key was rotated at); its \emph{sequence slot} (its index in request
 $b$'s logical KV sequence); and its \emph{physical location}
-$(\mathit{page}, \mathit{offset})$ in the shared page pool, obtained from the
-request's page table. Token ID and logical position never change. Slot and
-physical location can change under compaction.
+$(\mathit{page}, \mathit{offset})$ in the shared page pool, from the request's page table. Token ID and logical position never change; compaction can change slot and physical location.
 
 \paragraph{Two storage layouts.}
 After the event, the runtime must pick one of two layouts $S$.

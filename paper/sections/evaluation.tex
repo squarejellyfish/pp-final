@@ -17,8 +17,7 @@ different hosts, and small cells are dominated by fixed per-step overheads
 
 \begin{table}[t]
   \caption{Platforms. BW: 1\,GiB device-to-device copy (read + write).
-    TR: Threadripper PRO; n/r: desktop, not recorded. Drivers 595.91.07
-    (RTX 4090), 595.71.05 (RTX 3090) and 610.43.02 (RTX 5070\,Ti).}
+    TR: Threadripper PRO; n/r: desktop, not recorded. Drivers: 595.91.07 (4090), 595.71.05 (3090), 610.43.02 (5070\,Ti).}
   \label{tab:platforms}
   \footnotesize
   \setlength{\tabcolsep}{3pt}
@@ -90,9 +89,7 @@ below.
   \centering
   \includegraphics[width=\textwidth]{crossover}
   \caption{Paired cumulative difference $\Delta T(H)=T(\masked,H)-T(\compact,H)$
-    for the 16 synthetic dev regimes on the RTX~4090 (mean and pointwise 95\%
-    bootstrap CI; symmetric-log axis; color: $(B,L)$; line style: survivor
-    pattern). Above zero, \compact is faster.}
+    for the 16 synthetic dev regimes on the RTX~4090 (mean, pointwise 95\% bootstrap CI; symlog axis; color: $(B,L)$; line: survivor pattern). Above zero, \compact is faster.}
   \label{fig:crossover}
 \end{figure*}
 
@@ -151,9 +148,7 @@ read per layer, i.e.\ 36\,MiB per 0.0394\,ms over the 36 replayed layers,
 about 0.96\,TB/s and close to the copy bandwidth in
 Table~\ref{tab:platforms}, so \masked loses because it reads about $1/r$
 times as many KV bytes. Its re-plan span is long
-because \texttt{plan} packs the boolean mask and synchronizes with the GPU
-at every step (\S\ref{sec:method:masked}), so it includes waiting for
-queued attention kernels; at 64K, $B=4$, the wall time is only 9\,ms above
+because \texttt{plan} packs the boolean mask and synchronizes at every step (\S\ref{sec:method:masked}), so it includes waiting for queued kernels; at 64K, $B=4$, the wall time is only 9\,ms above
 the attention time.
 
 \begin{table}[t]
@@ -223,8 +218,7 @@ or $2.8\times10^{6}$ and $5.5\times10^{6}$ if only its 125.3\,s of latency
 runs count. Against always-\masked, calibration is repaid after
 1.5--13.8 thousand replays, but always-\compact already has zero median
 regret, and keeping whenever $H\le 2$ reaches 89\% worst-case regret
-(Table~\ref{tab:h2}'s starred post-hoc rule reaches 0.2--18.8\%). H2 is therefore \emph{not} supported: the
-unadapted RTX~4090 model already picks the faster layout in 25 of 28
+(Table~\ref{tab:h2}'s starred post-hoc rule reaches 0.2--18.8\%). H2 is therefore \emph{not} supported: the unadapted model already picks the faster layout in 25 of 28
 tight-budget and 53 of 56 loose-budget cells on each target, and
 adaptation only trims the worst case on the RTX~5070\,Ti.
 
@@ -268,8 +262,7 @@ coordination cost never exceeds 1.15\,ms against segment times of
 
 \begin{table}[t]
   \caption{Request-shard scaling on RTX~3090s (NVLink), 32K, $r=25\%$,
-    scattered, $H=16$; median segment time (ms) over 10 runs, whose interquartile
-    range stays below 1\% of the median.}
+    scattered, $H=16$; median segment time (ms) over 10 runs (interquartile range below 1\% of the median).}
   \label{tab:scaling}
   \footnotesize
   \setlength{\tabcolsep}{4pt}
@@ -321,7 +314,7 @@ lower ends match the bandwidth-only $H_{\mathrm{bw}}$ of
 When survivors fill whole pages, as in our clustered traces, dropping the
 empty pages from the page table, as PagedEviction~\cite{chittyvenkata2025pagedeviction}
 does, compacts without moving any payload; if it costs what \compact costs minus its gather, it would beat \masked by at least $1.42\times$ at every horizon
-of all 12 clustered dev and held-out traces, and cut 39--67\% of
+of all 12 clustered traces, and cut 39--67\% of
 \compact's time at $H=1$ and 2.5--4.4\% at $H=64$. Scattered survivors leave at most 1.1\% of
 pages empty, and we did not record the page occupancy of the real traces.
 
