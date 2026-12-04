@@ -55,9 +55,9 @@ every request, both must compute
 where $\mathcal{V}_{b,t}$ is the set of tokens visible at query time
 (survivors plus the tokens appended so far, subject to the declared
 query/append order). If $\mathcal{V}_{b,t}=\emptyset$, we define
-$O_{b,t}=\mathbf{0}$. Consequently the two layouts can differ only in time
-and memory. Outputs agree up to the floating-point reassociation of the
-backend, and the copied K/V payload is bit-exact.
+$O_{b,t}=\mathbf{0}$. The two layouts can thus differ only in time and
+memory: outputs agree up to floating-point reassociation, and the copied
+K/V payload is bit-exact.
 
 \subsection{Cost and Memory}
 \label{sec:problem:cost}
@@ -72,14 +72,16 @@ payload gather and metadata for \compact; mask construction for \masked;
 and the backend's \texttt{plan} call in both), $m(S,t)$ is the per-step
 maintenance (append, mask update, re-planning as the cache grows),
 $A(S,t)$ is the attention time at step $t$, and $T_{\mathrm{ctrl}}$ is the
-controller's overhead.
+controller's own overhead, which we neither measure nor include in any reported time.
 
 The two layouts trade these terms against each other. Ignoring tile- and
 page-level skipping (\S\ref{sec:eval:disc}), step $t$ of \compact must read
 at least
 $(N^{\mathrm{kept}}+Bt)\Stok$ bytes of KV, while \masked reads
 $(N^{\mathrm{orig}}+Bt)\Stok$ bytes plus the mask. In exchange, \compact pays
-$M_0$ for a gather that moves about $2N^{\mathrm{kept}}\Stok$ bytes. Because
+$M_0$ for a gather that moves about $2N^{\mathrm{kept}}\Stok$ bytes. If gather and attention ran at the same bandwidth, copying would pay
+off after $H_{\mathrm{bw}} = 2N^{\mathrm{kept}}/(N^{\mathrm{orig}}-N^{\mathrm{kept}})
+= 2r/(1-r)$ steps, 0.67 at $r=25\%$ and 2 at $r=50\%$. Because
 $A(S,t)$ grows with $t$ and both $M_0$ and $A$ include fixed launch and
 planning overheads, the cumulative difference
 \begin{equation}
@@ -87,9 +89,9 @@ planning overheads, the cumulative difference
   \label{eq:delta}
 \end{equation}
 need not change sign only once. A single break-even ratio
-$H^\ast = \Delta M_0 / \Delta A$, the extra one-time cost of copying,
-$M_0(\compact)-M_0(\masked)$, over the per-step time it saves, is valid
-only when that saving is constant and exceeds the measurement noise.
+$H^\ast = \Delta M_0 / \Delta A$, with $\Delta M_0 = M_0(\compact)-M_0(\masked)$
+the one-time cost of copying and $\Delta A = s(\masked,t)-s(\compact,t)$
+the per-step time it saves, where $s=m+A$, is valid only when $\Delta A$ is constant and exceeds the noise.
 
 Peak memory also differs. Let $R(L) = \lceil L/P \rceil P$ denote the
 page-rounded capacity. Then
@@ -119,14 +121,12 @@ a horizon $H$ and a budget $\Mbud$, choose
 \end{equation}
 where $\mathcal{F}(x,H) = \{S : M_{\mathrm{peak}}(S,H) \le \Mbud\}$,
 and report \textsc{Infeasible} if $\mathcal{F}=\emptyset$. The survivor set
-is never altered to restore feasibility. We ground $\Mbud$ in a real
-deployment. A 24\,GiB GPU holds Qwen3-8B's 15.26\,GiB of bfloat16 weights.
-With 1.74\,GiB reserved for runtime overhead,
-$\Mbud=(24-15.26-1.74)/36 \approx 0.194$\,GiB of KV memory remains per
-layer. $\Mbud$ bounds the \emph{incremental} bytes of one layer above a
+is never altered to restore feasibility. We derive $\Mbud$ for a 24\,GiB
+GPU, which holds Qwen3-8B's 15.26\,GiB of bfloat16 weights. With an assumed
+1.74\,GiB runtime reserve, 7\,GiB of KV memory remain, or
+$\Mbud=(24-15.26-1.74)/36 \approx 0.194$\,GiB per layer. $\Mbud$ bounds the \emph{incremental} bytes of one layer above a
 baseline taken after the CUDA context and the attention workspace exist.
-The workspace is excluded because all 36 layers of a real model share one
-workspace, so it is not a per-layer cost. Every term in
+The workspace is excluded because all 36 layers share it. Every term in
 Eqs.~\eqref{eq:mem-masked}--\eqref{eq:mem-compact} is counted. We pass the
 same $\Mbud$ on every GPU, including the 16\,GiB RTX~5070\,Ti, which
 cannot hold the weights plus the 1.74\,GiB reserve, so that all platforms
@@ -141,14 +141,16 @@ relative regret
   \mathrm{Regret}(\pi,c) = \frac{T_{\mathrm{meas}}(\pi(c),c) - \min_{S\in\mathcal{F}(c)} T_{\mathrm{meas}}(S,c)}{\min_{S\in\mathcal{F}(c)} T_{\mathrm{meas}}(S,c)}
   \label{eq:regret}
 \end{equation}
-over target traces $c$ never seen during calibration, with zero feasibility
-violations. Calibration is worthwhile against a cheaper policy $\beta$ only
+over held-out target cells $c$ (a trace and a horizon) with
+$\mathcal{F}(c)\neq\emptyset$, with zero feasibility violations. Calibration is worthwhile against a cheaper policy $\beta$ only
 if it is repaid. The number of replays needed to repay it is
 \begin{equation}
   N_{\mathrm{amort}} = \frac{\Ccal(\pi) - \Ccal(\beta)}{\overline{\Delta T}_{\mathrm{saved}}(\pi \text{ vs. } \beta)},
   \label{eq:amort}
 \end{equation}
-which is infinite when the mean saving is not positive.
+where $\overline{\Delta T}_{\mathrm{saved}}$ is the mean time saved per
+replay, in seconds and with equal weight per cell; $N_{\mathrm{amort}}$ is
+infinite when this saving is not positive.
 
 \subsection{Hypotheses and Scope}
 \label{sec:problem:hyp}
@@ -160,8 +162,7 @@ realistic budgets make \compact infeasible where \masked remains feasible.
 \textbf{H2:} two-parameter-per-component adaptation from four configurations
 reaches a median held-out regret of at most 10\% with no feasibility
 violations, and outperforms fixed policies and bandwidth rescaling after
-$\Ccal$ is charged. If a fixed policy or bandwidth rescaling matches it, we
-report that negative result.
+$\Ccal$ is charged.
 
 We study one layer, one query per request per step, pre-rotated Q/K with no
 re-RoPE, a frozen eviction schedule and a known horizon $H$; whole-block

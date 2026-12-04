@@ -30,14 +30,12 @@ TensorRT-LLM~\cite{nvidia2026trtllm} always compacts its dense layers.
 ThinKV~\cite{ramachandran2026thinkv} measures large gather overheads and
 avoids them with a custom masked kernel.
 
-Copying pays off only if
-enough later steps reuse the compacted cache, and that reuse horizon can
-depend on the context length, batch size, retention ratio, the spatial
-pattern of the holes, and the bandwidth and launch overheads of the
-platform. Memory can also overrule speed. A 24\,GiB card serving Qwen3-8B
-leaves about 0.194\,GiB of KV memory per layer (\S\ref{sec:problem:decision}).
-A 32K-token request with 50\% retention needs 0.127\,GiB in place, while
-out-of-place compaction peaks at 0.190\,GiB, only 4\,MiB under the budget
+Copying pays off only if enough later steps reuse the compacted cache, a
+horizon that can depend on the workload and on the bandwidth and launch
+overheads of the platform. Memory can also overrule speed. For a 24\,GiB card serving
+Qwen3-8B we derive a budget of 0.194\,GiB of KV memory per layer
+(\S\ref{sec:problem:decision}).
+A 32K-token request with 50\% retention needs 0.127\,GiB in place, while compaction peaks at 0.190\,GiB, only 4\,MiB under the budget
 (\S\ref{sec:eval:mem}).
 
 This paper studies the copy-or-keep decision in isolation. We fix the
@@ -45,57 +43,53 @@ eviction policy and hold the inputs to the decision identical across both
 layouts: the surviving token identities, their order, their original logical
 positions (keys are \emph{not} re-rotated~\cite{su2021roformer}), the
 queries, and the append schedule. Any difference between the two arms is
-therefore a cost of physical layout and execution; the model's behavior is
-unchanged. We ask two questions.
+therefore a cost of physical layout and execution: both compute the same
+attention up to floating-point rounding. We ask two questions.
 \textbf{(Q1)} For identical survivors, in which regimes of context length,
 batch size, retention, hole pattern and reuse horizon $H$ does compaction
 beat masked in-place execution in total maintenance-plus-attention time, and
 when does a peak-memory budget rule compaction out?
 \textbf{(Q2)} Can a cost model fitted on one commodity GPU be moved to a
-different GPU with a small, fixed calibration budget, and still choose the
-better feasible layout once the full calibration cost is charged against it?
+different GPU with a small, fixed calibration budget, and still choose the better feasible layout after paying its full calibration cost?
 
 \begin{figure*}[t]
   \centering
   \input{figures/overview}
-  \caption{Overview of \sys. (a) Both layouts consume the same frozen trace
-    and run on one shared backend; the controller picks a layout per event,
-    and a float64 oracle that shares no code with the GPU path checks the
-    outputs. (b) One request with $\Lorig=6$, survivors $\{0,2,5\}$ and
-    one appended token, drawn with $P=4$ for readability ($P=16$ in all
-    experiments). \compact gathers the survivors into a fresh page through
-    the old and new page tables; \masked keeps every page and hides the
-    evicted slots with a mask.}
+  \caption{Overview of \sys. (a) Both layouts replay the same frozen trace
+    on one shared backend; the controller picks a layout per event, and an
+    independent float64 oracle checks the outputs. (b) One request with
+    $\Lorig=6$, survivors $\{0,2,5\}$ and one append, drawn with $P=4$
+    ($P=16$ in all experiments): \compact gathers the survivors into a fresh
+    page through the old and new page tables; \masked keeps every page and
+    masks the evicted slots.}
   \label{fig:overview}
 \end{figure*}
 
-We present \sys, a replay harness and cost-aware controller that answers
-these questions on commodity GDDR-class GPUs. Both layouts run on one shared
-paged-attention backend, the FlashAttention-2~\cite{dao2024flashattention2}
-(FA2) prefill path of FlashInfer~\cite{ye2025flashinfer}, with and without
-a custom mask. The compact
-path is a parallel gather that translates every survivor through both a
-source and a destination page table, so it stays correct for ragged
-batches, permuted physical pages and repeated evictions. The controller
-compares full cumulative cost curves, filters out layouts whose modeled
-peak memory exceeds the budget, and reports every crossing between the two
-curves. To move to a new GPU, \sys freezes the source model and fits one
-scale and one intercept per cost component from four predeclared
-calibration configurations, whose cost is charged to the controller. Figure~\ref{fig:overview} shows the system and the two
-layouts on a small example.
+We present \sys (Figure~\ref{fig:overview}), a replay harness and
+cost-aware controller that answers these questions on commodity GDDR-class
+GPUs. Both layouts run on one shared paged-attention backend, the
+FlashAttention-2~\cite{dao2024flashattention2} (FA2) prefill path of
+FlashInfer~\cite{ye2025flashinfer}, with and without a custom mask. The
+compact path is a parallel gather that translates every survivor through
+both a source and a destination page table, so it stays correct for ragged
+batches, permuted pages and repeated evictions. The controller compares
+full cumulative cost curves, filters out layouts that exceed the memory budget, and reports every crossing. To move to a new GPU, \sys
+freezes the source model and fits a scale and an intercept per cost component from four predeclared configurations, charging their cost to the controller.
 
 On an RTX~4090, \masked is statistically faster only within the first two
-steps after an event, by at most $1.72\times$. From $H=8$ on, \compact is
-faster in all 28 synthetic and real regimes, and at $H=64$ it reduces
-cumulative replay time by $1.66$--$3.73\times$. The RTX~3090 and
-RTX~5070\,Ti agree in sign, also in GPU time. When survivors fill whole
+steps after an event, by at most $1.71\times$ in median time. From $H=8$
+on, \compact is faster in all 28 synthetic and real regimes, and at $H=64$
+it reduces cumulative replay time by $1.66$--$3.73\times$. On the RTX~3090
+and RTX~5070\,Ti, \compact is faster at $H=64$ on every held-out trace
+($1.18$--$3.70\times$ and $1.79$--$3.79\times$), also in GPU time. When
+survivors fill whole
 pages, we estimate that a third option, remapping the page table without
 copying, would beat both layouts (\S\ref{sec:eval:disc}). With a contiguous
 allocator, the tight budget never separates the two layouts in our matrix:
-cells either fit for both or for neither. Q2 has a negative answer: the
-adapted controller reaches zero median regret, but the unadapted RTX~4090
-model and simple bandwidth rescaling do too, so the calibration cost is
-never repaid on the RTX~3090.
+cells either fit for both or for neither. For Q2, the source model
+transfers without calibration: unadapted, it already reaches zero median
+regret on both targets. Fitted adaptation (H2) adds no median gain, and its
+calibration cost is never repaid on the RTX~3090.
 
 This paper makes the following contributions:
 \begin{itemize}
@@ -106,29 +100,27 @@ This paper makes the following contributions:
     sequence slot, physical page) (\S\ref{sec:problem}).
   \item \textbf{A parallel compact/masked runtime and an independent
     oracle.} We implement both layouts on a shared FlashInfer FA2 backend.
-    The compact path is a parallel gather with two-stage page-table
-    translation. A float64 CPU oracle that shares no code with the GPU path
+    The compact path is a synchronization-free parallel gather with
+    two-stage page-table translation that reaches 98\% of the device copy
+    bandwidth. A float64 CPU oracle that shares no code with the GPU path
     checks nine fixtures, with two injected faults (a second rotary
     position embedding, RoPE, and a wrong GQA head mapping) that must be
     caught before any sweep (\S\ref{sec:method}).
-  \item \textbf{A memory-feasible, multi-crossing cost controller.} The
-    controller compares full cumulative cost curves rather than a single
-    break-even ratio, handles reverse and multiple crossings, and breaks
-    ties toward the layout with the lower peak memory
+  \item \textbf{A memory-feasible, multi-crossing cost controller} that
+    compares full cumulative cost curves rather than a single break-even
+    ratio and breaks ties toward lower peak memory
     (\S\ref{sec:method:controller}).
-  \item \textbf{Low-rank cross-GPU adaptation with charged calibration.}
+  \item \textbf{Two-parameter cross-GPU adaptation with charged calibration.}
     A source model fitted on an RTX~4090 is adapted to an RTX~3090 and a
-    desktop RTX~5070\,Ti with two parameters per cost component, and is
-    evaluated by held-out regret and by the replays needed to repay the
-    calibration cost (\S\ref{sec:method:adapt}).
+    desktop RTX~5070\,Ti with a scale and an intercept per cost component, and evaluated by held-out regret and the replays needed to repay calibration (\S\ref{sec:method:adapt}).
   \item \textbf{Crossover evidence and scaling.} A predeclared statistical
     rule separates resolved crossovers from insufficient evidence on
-    synthetic and real Qwen3-8B traces, and we estimate when a page-table
-    remap would beat both layouts. We also report request-sharded scaling on
-    two identical RTX~3090s (\S\ref{sec:eval}).
+    synthetic and real Qwen3-8B traces, and request-sharded replay is
+    measured on two identical RTX~3090s (\S\ref{sec:eval}).
 \end{itemize}
 
 All latencies are \emph{attention-replay} latencies of one layer's
-geometry, replayed across 36 layers per decode step; we do not measure
+geometry, replayed 36 times per decode step; we do not measure
 serving throughput. By Amdahl's law~\cite{amdahl1967}, a replay-level gain
-is an upper bound on any full-model gain.
+is an upper bound on any full-model gain. Code, run scripts, environment
+manifests and raw results are provided as anonymized supplementary material.
