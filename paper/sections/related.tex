@@ -5,7 +5,7 @@
   \caption{Closest prior work, grouped by what it does with the survivors
     of an eviction. \emph{Same survivors}: layouts compared on an identical
     retained token set. \emph{Layout choice}: chooses between compaction and
-    in-place masking under a peak-memory budget. \emph{HW calibration}:
+    in-place masking under a peak-memory budget. \emph{HW calib.}:
     transfers a hardware cost model across GPUs. TTFT/TPOT: time to first
     token / per output token.
     \yes~yes; \no~no; --~not applicable; $^{\dagger}$predicts where activation and KV sparsity cross on a second GPU; makes no layout decision.}
@@ -15,7 +15,7 @@
   \begin{tabular}{LDCCCR}
     \toprule
     \textbf{Work} & \textbf{Storage action after eviction} &
-    \textbf{Same survivors} & \textbf{Layout choice} & \textbf{HW}\newline\textbf{calibration} &
+    \textbf{Same survivors} & \textbf{Layout choice} & \textbf{HW}\newline\textbf{calib.} &
     \textbf{Reported metric / platform} \\
     \midrule
     \grouprow{Always compact (copy survivors into dense pages)}

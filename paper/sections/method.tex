@@ -212,8 +212,8 @@ The CPU oracle evaluates Eq.~\eqref{eq:attn} in float64 directly from token
 IDs and logical positions, with no page tables. We accept a GPU result only
 if three conditions hold. First, the copied K/V payloads match bit-exactly,
 and the semantic IDs, positions and page metadata of each layout
-match their expected tables. Second, outputs agree with the oracle and
-across layouts to within $\mathrm{rtol}=\mathrm{atol}=2\times10^{-3}$ for
+match their expected tables. Second, outputs agree across layouts and with
+any oracle output to within $\mathrm{rtol}=\mathrm{atol}=2\times10^{-3}$ for
 float16 and $1.5\times10^{-2}$ for bfloat16, our primary type
 (\S\ref{sec:eval:setup} reports one real-trace exception). Third, no
 NaN or Inf appears. Nine fixtures, each run in both types, must pass before
