@@ -74,7 +74,7 @@ trace for NaN or Inf and for layout agreement, and checks the 8K traces,
 the only ones with float64 oracle outputs, against the oracle. A check
 passes when every output element satisfies $|o-o_{\mathrm{ref}}| \le
 \mathrm{atol} + \mathrm{rtol}\,|o_{\mathrm{ref}}|$, so the largest absolute
-error alone does not decide it. All synthetic 8K traces pass, as do 11 of the 12 real-trace layout checks: \compact passes at layer 35, 8K,
+error alone does not decide it. All synthetic 8K traces pass, as do 11 of the 12 real 8K oracle checks: \compact passes at layer 35, 8K,
 $r=50\%$ with a maximum error of 0.262, while \masked fails at layer 35, 8K,
 $r=25\%$ with 0.235 (\compact: 0.147); the layouts still agree with each
 other there. The layouts run different kernel templates on this sharply
@@ -158,7 +158,7 @@ the attention time.
 
 \begin{table}[t]
   \caption{Median component times (ms) at $H=16$ on the RTX~4090, 50\%
-    retention, 36 layers per step. Spans overlap, so rows do not sum to the host wall time; CUDA-event spans include launch gaps, which inflate the host-bound 8K cell.}
+    retention, 36 layers per step. Spans overlap, so rows do not sum to the host wall time; CUDA-event spans include launch gaps, which inflate the small 8K cell.}
   \label{tab:breakdown}
   \footnotesize
   \setlength{\tabcolsep}{4pt}
@@ -332,5 +332,5 @@ horizon, 64 decode steps, bfloat16, and replay of a single layer's geometry;
 real traces exist only at 8K and 32K, and scaling covers two GPUs. The
 replay shares one \texttt{plan} and one mask across its 36 layers; a policy
 that keeps different survivors per layer, as SnapKV does, would need up to
-36 masks and plans per step, adding to the cost of \masked. A policy that evicts every $k$ steps, e.g.\ every 128 tokens in TriAttention~\cite{mao2026triattention}, makes each horizon $k$ steps; our
+36 masks and plans per step, adding to the cost of \masked. A policy that evicts every $k$ steps, as TriAttention~\cite{mao2026triattention} does, gives $H=k$ between successive evictions; our
 single-event results suggest that compaction wins when $k\ge 8$, but we did not measure repeated evictions.
