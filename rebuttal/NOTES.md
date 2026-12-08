@@ -1,6 +1,6 @@
 # Rebuttal numbers: where they come from
 
-Build: `cd rebuttal && pdflatex rebuttal.tex` (run twice). `\papernum` is still `XX`: fill it in before submitting.
+Build: `cd rebuttal && pdflatex rebuttal.tex` (run twice). Paper #35.
 
 | Rebuttal claim | Source |
 |---|---|
