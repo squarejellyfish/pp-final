@@ -29,13 +29,12 @@
 \maketitle
 
 \section*{General Response}
-We thank both reviewers. New runs on the RTX~5070\,Ti use the paper's protocol: paired, randomized, interleaved trials (10--30 pairs)
-with 95\% bootstrap CIs, over the 12 synthetic cal and held-out traces. Every new
-arm agrees with \compact on all traces and with the float64 oracle on the 8K traces.
+We thank all reviewers. New runs on the RTX~5070\,Ti use the paper's paired
+protocol on the 12 synthetic cal and held-out traces. Every new arm agrees with
+\compact, and with the float64 oracle on the 8K traces.
 
 \begin{table}[h]
-  \caption{$T(\text{variant})/T(\compact)$ on the RTX~5070\,Ti (host wall time;
-    median and min--max over 12 traces). Below 1: faster than \compact.}
+  \caption{$T/T(\compact)$, host wall time, median (min--max) over 12 traces.}
   \label{tab:new}
   \footnotesize
   \setlength{\tabcolsep}{3pt}
@@ -55,58 +54,63 @@ arm agrees with \compact on all traces and with the float64 oracle on the 8K tra
 (Table~\ref{tab:new}). \emph{\masked, no sync} packs the bit mask on the GPU
 without the per-step host synchronization. It is only 0--6.5\% faster than
 \masked at $H=64$, so the synchronization is not why \masked loses.
-\emph{Keep, page size 1} is the variant you proposed. Survivors stay in place, and
-attention reads the same pool with page size 1 through an index list of only the
-survivors and appends, so it needs no mask and no copy. It is statistically faster
-than \compact on all 12 traces for $H\le 32$ and on 11 of 12 at $H=64$. Its
-per-step time is within $\pm4\%$ of \compact's. This supports our explanation (the
-layout that reads only the survivors wins), but it also shows that the copy is not
-needed when the backend accepts token-level page tables. We will revise the
+\emph{Keep, page size 1} is the variant you proposed: survivors stay in place and
+attention reads only them through a token-level index, with no mask and no copy. It is statistically faster
+than \compact on all 12 traces for $H\le 32$ and on 11 of 12 at $H=64$. So the layout that reads only the survivors wins, but the copy is not needed when
+the backend accepts token-level page tables. We will revise the
 conclusion: with 16-token pages, \compact beats \masked from $H=8$; with a
 token-level index, keeping in place is at least as fast and avoids the copy's
 memory peak, but frees memory only with a token-level allocator.
 
 \textbf{W2/Q2: Does the choice matter? Repeated evictions?} We agree that with
 16-token pages, \compact is nearly always the right choice. \masked wins only when
-the next eviction comes within two steps. With an eviction every $k$ steps, $H=k$
-for each event. When $H$ is unknown, \compact is the safe default: its worst
+the next eviction comes within two steps. With an eviction every $k$ steps, $H=k$. When $H$ is unknown, \compact is the safe default: its worst
 regret is bounded (at most 56\% in paper Table~5, reached at $H=1$), while that of \masked grows
-with $H$ (up to 279\%). The controller's main value is memory (W3).
+with $H$ (up to 279\%).
 
 \textbf{W3/Q3: Does the budget ever matter?} We swept the reserve. \compact is first
 ruled out below 0.192\,GiB per layer, a reserve of 1.82\,GiB instead of the assumed 1.74\,GiB.
-With reserves of 2.1--3.3\,GiB (0.150--0.185\,GiB per layer), 20--38\% of all 280
-RTX~4090 trace--horizon cells fit only \masked, as do 14 of the 28 feasible
-held-out cells on each GPU. The controller picks \masked in all 14, with zero
-violations and a maximum regret of 0, 2.8 and 29.9\% on the RTX~4090, 3090 and
-5070\,Ti. Always-\compact exceeds the budget in 14 of 28. We will replace the
+With reserves of 2.1--3.3\,GiB (0.150--0.185\,GiB per layer), 20--38\% of the 280
+RTX~4090 cells fit only \masked, as do 14 of 28 feasible held-out cells per GPU.
+The controller picks \masked in all 14 (zero violations; maximum regret 0, 2.8 and
+29.9\% on the 4090, 3090 and 5070\,Ti); always-\compact exceeds the budget in all 14. We will replace the
 single-budget result with this sweep.
 
-\textbf{W4: End-to-end.} We did not run a full model. We measured the non-attention
-part of a Qwen3-8B decode step instead: 36 layers of bf16 projections plus the
-LM head, with weights read from DRAM. It takes 18.6\,ms ($B=1$) and 19.0\,ms ($B=4$)
+\textbf{W4: End-to-end.} We did not run a full model. The non-attention part of a
+Qwen3-8B decode step (bf16 projections and LM head, weights from DRAM) takes 18.6\,ms ($B=1$) and 19.0\,ms ($B=4$)
 on the RTX~5070\,Ti. Adding it to the replayed attention projects that \compact
 speeds up a whole decode step over \masked by 1.05--2.10$\times$ (median 1.26) at
-$H=64$, with attention taking 5--57\% of \compact's step. This is an upper bound, since it
-omits norms, RoPE and sampling. We will add a full decoding run.
+$H=64$, with attention taking 5--57\% of \compact's step. This is an upper bound (no norms, RoPE or sampling). We will add a full decoding run.
 
-\textbf{Minor.} Layer-35 cell: the layouts agree with each other and \compact passes; we have not found why \masked fails and will say so. We
-agree that H2 is better framed as a finding (the uncalibrated model transfers),
-and we will cut the numbers in the abstract to the question, the crossover and the memory result.
+\textbf{Minor.} Layer 35: the layouts agree and \compact passes; we have not found why
+\masked fails and will say so. We will frame H2 as a finding and cut the abstract
+to the question, the crossover and the memory result.
 
 \section*{Reviewer rg8L}
-\textbf{W1: Controller time.} We measured it. One decision (feasibility filter plus a
-scan of the cost curves over 64 horizons, in Python) takes 0.47\,ms (median) and
-at most 0.65\,ms over 168 cells. Charged once per event, it raises the unadapted
-controller's median held-out regret from 0 to 1.0--2.3\%. Its worst case rises to
-12.3\% on the RTX~3090 and 53.3\% on the RTX~5070\,Ti. The cost is up to 23\% of
-the small $H=1$ segments but at most 0.8\% at $H=64$. Since always-\compact has
-zero median regret, the controller pays off mainly under tight budgets (W3 above).
+\textbf{W1: Controller time.} One decision takes 0.47\,ms (median; at most
+0.65\,ms over 168 cells). Charged once per event, it raises the unadapted
+controller's median held-out regret from 0 to 1.0--2.3\% (maximum 12.3\% on the
+RTX~3090, 53.3\% on the 5070\,Ti), so it pays off mainly under tight budgets (zwvH W3).
 
-\textbf{Q: Host--device overhead?} Yes, from two sources. (1) The per-step
-synchronization of \masked: removing it saves only 0--6.5\% at $H=64$, because the
-GPU is still busy with attention while the host waits. (2) Fixed launch and planning
-costs, which dominate small cells: at 8K, $B=1$, \compact's wall time is 28.2\,ms
-against 15.5\,ms of attention (paper Table~4).
+\textbf{Q: Host--device overhead?} Yes, from two sources. (1) \masked's per-step
+synchronization: removing it saves only 0--6.5\% at $H=64$, as the GPU stays busy
+with attention. (2) Fixed launch and planning
+costs dominate small cells (8K, $B=1$: 28.2\,ms wall vs.\ 15.5\,ms attention).
+
+\section*{Reviewer wGj6}
+\textbf{Missing configurations in Fig.~2.} All 24 grid cells were run: 16 dev
+traces (Fig.~2) and 8 held-out traces (the ``$\cdot$'' cells of Table~2), also on
+the RTX~4090. In the 8 held-out traces, \masked wins only at $H=1$ (in 4), and
+\compact is statistically faster from $H\le 4$.
+
+\section*{Reviewer qGZe}
+\textbf{Compacting into the evicted slots.} In place, survivor $k$ moves from slot
+$s_k\ge k$ to slot $k$, so destinations can overlap sources, and a
+synchronization-free gather must stage through a temporary
+(half the survivor bytes per plane) or run ordered passes.
+By our memory model the peak lies between the two layouts (32K, $B=1$, 50\%:
+about 0.157\,GiB vs.\ 0.127 for \masked and 0.190 for \compact), and staging
+doubles the gather traffic; we did not measure it. Table~\ref{tab:new}'s page-size-1
+variant avoids the copy entirely, at \masked's peak.
 
 \end{document}
