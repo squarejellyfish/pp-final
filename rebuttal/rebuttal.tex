@@ -103,10 +103,6 @@ controller's median held-out regret from 0 to 1.0--2.3\%. Its worst case rises t
 the small $H=1$ segments but at most 0.8\% at $H=64$. Since always-\compact has
 zero median regret, the controller pays off mainly under tight budgets (W3 above).
 
-\textbf{Minor.} Hardware counters need administrator rights on our hosts
-(\texttt{ERR\_NVGPUCTRPERM}), so the profile uses Nsight Systems, and bandwidths
-are bytes moved over kernel time. We will add a flowchart of the decision rule.
-
 \textbf{Q: Host--device overhead?} Yes, from two sources. (1) The per-step
 synchronization of \masked: removing it saves only 0--6.5\% at $H=64$, because the
 GPU is still busy with attention while the host waits. (2) Fixed launch and planning
