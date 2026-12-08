@@ -41,10 +41,11 @@ from arm_base import ReplayArm, components_to_columns, run_segment
 from attn_common import DEFAULT_WORKSPACE_BYTES, PagedAttention, SegmentTimer, attention_kernel_names, capture_kernel_names
 from layout_compact import CompactArm
 from layout_masked import MaskedArm
+from layout_indexed import IndexedArm
 from replay_trace import ReplayTrace, kv_bytes_per_token, load_npz_trace, make_synthetic_trace, page_round, synthetic_config
 from telemetry import GpuTelemetry
 
-ARM_CLASSES = {"compact": CompactArm, "masked": MaskedArm}
+ARM_CLASSES = {"compact": CompactArm, "masked": MaskedArm, "indexed": IndexedArm}
 DEFAULT_H_GRID = (1, 2, 4, 8, 16, 32, 64)
 GIB = float(2**30)
 
@@ -125,8 +126,8 @@ def resolve_identity(a, device) -> Tuple[str, str, str]:
     return run_id, env_id, resource_id
 
 
-def make_attention(tr: ReplayTrace, device, workspace_mib: int, fault=None) -> PagedAttention:
-    return PagedAttention(device, tr.num_qo_heads, tr.num_kv_heads, tr.head_dim, tr.page_size, tr.torch_dtype,
+def make_attention(tr: ReplayTrace, device, workspace_mib: int, fault=None, page_size=None) -> PagedAttention:
+    return PagedAttention(device, tr.num_qo_heads, tr.num_kv_heads, tr.head_dim, page_size or tr.page_size, tr.torch_dtype,
                           workspace_bytes=workspace_mib * 2**20, fault=fault)
 
 
@@ -138,6 +139,10 @@ def make_arm(name: str, tr: ReplayTrace, attn: PagedAttention, H: int, a, timer:
     kw = dict(timer=timer, validate=validate, poison="zero", layers_per_plan=lpp, l2_flush_mib=l2)
     if name == "compact":
         return CompactArm(tr, attn, H, gather_mode=a.gather_mode, dst_page_order=a.dst_page_order, **kw)
+    if name == "indexed":  # rebuttal ablation: keep in place, page size 1, no mask
+        return IndexedArm(tr, attn, H, **kw)
+    if name == "masked_nosync":  # rebuttal ablation: sync-free packed mask
+        return MaskedArm(tr, attn, H, mask_format="packed_nosync", **kw)
     return MaskedArm(tr, attn, H, mask_format=a.mask_format, **kw)
 
 
@@ -170,7 +175,7 @@ def predicted_peak_bytes(arm: str, tr: ReplayTrace, H: int, workspace_bytes: int
     cap = max(L + H for L in tr.L_orig)
     maps = 3 * tr.B * cap * 8  # token_to_slot / slot_token / slot_logpos int64
     qo = 3 * tr.max_steps * tr.B * tr.num_qo_heads * tr.head_dim * 2  # q + out buffers (approx.)
-    if arm == "masked":
+    if arm != "compact":
         kv = sum(page_round(L + H, P) for L in tr.L_orig) * S_tok
         mask = tr.B * cap + sum(L + H for L in tr.L_orig)  # alive [B, cap] + flat custom_mask
         return int(kv + 2 * mask + maps + workspace_bytes + qo)
@@ -235,7 +240,7 @@ def cmd_latency(a) -> int:
     if H_max > tr.max_steps:
         raise SystemExit(f"max(H_grid)={H_max} > trace max_steps={tr.max_steps}")
     arms = [x for x in a.arms.split(",") if x]
-    attn = {arm: make_attention(tr, device, a.workspace_mib) for arm in arms}
+    attn = {arm: make_attention(tr, device, a.workspace_mib, page_size=1 if arm == "indexed" else None) for arm in arms}
     desc = trace_descr(tr)
     budget = a.M_budget_gib if a.M_budget_gib is not None else default_budget_gib(device, a.nominal_vram_gib)
     print(f"[latency] run_id={run_id} trace={tr.trace_id} B={tr.B} L={desc['L_orig_max']} r={desc['r']} "
@@ -286,10 +291,10 @@ def cmd_latency(a) -> int:
         if getattr(a, "require_oracle", False) and not a.allow_mismatch:
             raise SystemExit("--require-oracle: trace carries no o_ref; refusing to run timed trials")
         print("[latency] WARNING: trace has no o_ref; only cross-path agreement is checked", flush=True)
-    if len(arms) == 2:
-        a0, a1 = outs[arms[0]], outs[arms[1]]
-        val["cross_path_max_abs"] = float(np.abs(a0 - a1).max())
-        val["cross_path_ok"] = bool(np.allclose(a0, a1, rtol=rtol, atol=atol))
+    if len(arms) >= 2:
+        a0 = outs[arms[0]]
+        val["cross_path_max_abs"] = max(float(np.abs(a0 - outs[x]).max()) for x in arms[1:])
+        val["cross_path_ok"] = all(bool(np.allclose(a0, outs[x], rtol=rtol, atol=atol)) for x in arms[1:])
         if not val["cross_path_ok"] and not a.allow_mismatch:
             raise SystemExit(f"cross-path validation failed: {val}")
     if any(val["has_nan_inf"].values()) and not a.allow_mismatch:

@@ -390,3 +390,16 @@ def test_bench_rejects_oracle_disagreement_before_timed_trials(tmp_path, device,
     assert r.returncode != 0
     assert ("oracle validation failed" if corrupt == "o_ref" else "--require-oracle") in r.stdout + r.stderr
     assert not list((tmp_path / "out").glob("*/results.csv"))
+
+
+# ------------------------------------------------- rebuttal: keep-indexed ablation arm
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize("case", list(F.POSITIVE_CASES))
+def test_indexed_arm_matches_fp64_reference(case, dtype, device):
+    from layout_indexed import IndexedArm
+    tr = F.POSITIVE_CASES[case](dtype=dtype, device=device)
+    attn = PagedAttention(device, tr.num_qo_heads, tr.num_kv_heads, tr.head_dim, 1, tr.torch_dtype)
+    arm = IndexedArm(tr, attn, tr.max_steps, poison="nan")
+    run_segment(arm)
+    torch.cuda.synchronize(device)
+    assert_close(arm.out.double().cpu().numpy(), reference_outputs(tr, tr.max_steps), dtype, f"{case}/indexed")

@@ -12,7 +12,7 @@ from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 SCHEMA_VERSION = "1.2"
 ALLOWED_SPLITS = ("dev", "cal", "held_out")
-ALLOWED_ARMS = ("compact", "masked")
+ALLOWED_ARMS = ("compact", "masked", "indexed", "masked_nosync")  # last two: rebuttal ablations
 ALLOWED_DTYPES = ("bfloat16", "float16")
 ALLOWED_TRACE_SOURCES = ("synthetic", "qwen3_8b_real")
 DEFAULT_TOLERANCES_BY_DTYPE: Dict[str, Tuple[float, float]] = {
