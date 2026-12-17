@@ -1,12 +1,19 @@
 \section{Conclusion}
 \label{sec:conclusion}
 
-After a KV eviction on the RTX~4090, masking wins only within two decode
-steps, and compaction wins from eight steps on, by up to $3.73\times$ over
-64 steps, because masking reads about $1/r$ times as many KV bytes; on the
-other two GPUs compaction also wins at 64 steps on every held-out trace.
-Despite compaction's 24--50\% higher peak, our derived budget never
-separated the layouts with a contiguous allocator. The source cost model transfers
+After a KV eviction on the RTX~4090 with 16-token pages, masking wins only
+within two decode steps, and compaction wins from eight steps on, by up to
+$3.73\times$ over 64 steps, because masking reads about $1/r$ times as many KV
+bytes; on the other two GPUs compaction also wins at 64 steps on every
+held-out trace, and in a real end-to-end Qwen3-8B decode it is
+$1.03$--$1.18\times$ faster over 64 steps. The copy is not what makes the
+survivors fast, though: keeping them in place and reading them through a
+page-size-1 index needs no mask and no copy, is faster than copying at short
+horizons and within 3\% of it at 64 steps. When the attention backend can read
+token-level page tables, keep in place; otherwise, copy unless only one or two
+decode steps follow, and mask only when memory is too tight for the copy.
+Despite compaction's 24--50\% higher peak, our derived budget never separated
+the layouts with a contiguous allocator. The source cost model transfers
 across GPUs without calibration; against the unadapted model, fitted
 adaptation brings no median gain, is never repaid on the RTX~3090 and needs
 millions of replays on the RTX~5070\,Ti.

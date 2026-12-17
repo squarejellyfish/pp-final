@@ -82,7 +82,9 @@ own policy, its quantization, and datacenter GPUs with high-bandwidth
 memory. LongFlow~\cite{su2026longflow}
 likewise fuses scoring and overwrite into its attention kernel. These systems
 always mask. \sys treats masking and compaction as two arms of one decision,
-evaluated on identical survivors on a shared backend.
+evaluated on identical survivors on a shared backend, and adds a third arm
+that keeps the survivors in place and reads them through a token-level index
+(\S\ref{sec:method:idx}).
 
 \paragraph{Cost models and cross-GPU portability.}
 Ringlein et al.~\cite{ringlein2025portability} argue that GPU kernels need

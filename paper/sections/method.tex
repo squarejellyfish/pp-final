@@ -99,6 +99,20 @@ our diagnosis is that \texttt{plan} keeps its mask offsets
 (\texttt{mask\_indptr}) in bits while the kernel reads them as bytes. The boolean path packs the mask inside \texttt{plan}, which synchronizes the host with the GPU on every call, a per-step
 serialization point; \masked pays both costs.
 
+\subsection{Keep-Indexed Path: Page Size 1}
+\label{sec:method:idx}
+
+\keepidx, added after the reviews, also touches no payload and builds no
+mask. It uses the pools of \masked, so no page is freed, but attention runs
+with a page size of 1 over the zero-copy flat view of each pool,
+$[\mathit{pages}\cdot P, 1, n_{kv}, d]$. The per-request index lists only the
+physical slots of the survivors and of the appended tokens, so the kernel
+reads $(N_{\mathrm{kept}}+Bt)\,S_{\mathrm{tok}}$ bytes, like \compact. The
+event cost is resolving survivor IDs to physical slots and writing the index
+rows; every step re-plans with the extended index. It needs a backend that
+accepts token-level page tables, and it frees memory only with a token-level
+allocator.
+
 \subsection{Shared Attention Backend}
 \label{sec:method:attn}
 

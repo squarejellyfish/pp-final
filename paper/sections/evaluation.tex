@@ -189,6 +189,118 @@ and the tightest feasible cell (8K, $B=4$, 50\%) peaks at 0.192\,GiB. The envelo
 0.221\,GiB, or 0.252\,GiB with coexisting K and V temporaries, both above
 $\Mbud$, so only \masked would fit.
 
+\subsection{Keeping Without a Mask}
+\label{sec:eval:idx}
+
+The reviews asked whether \masked is a fair ``keep''. We added two arms
+(\S\ref{sec:method:idx}): \masked without sync, which packs the bit mask on the
+GPU and avoids the per-step host synchronization, and \keepidx. All arms ran
+on the 12 synthetic cal and held-out traces (eight held-out, four cal) under
+the paired protocol of \S\ref{sec:eval:setup}, on the RTX~4090 and the
+RTX~5070\,Ti. Every new arm agrees with \compact, and with the float64
+oracle on the 8K traces.
+
+\begin{table}[t]
+  \caption{Host wall time relative to \compact, $T(\mathrm{arm})/T(\compact)$:
+    median (min--max) over the 12 synthetic traces. Below 1, the arm is faster
+    than \compact.}
+  \label{tab:idx}
+  \footnotesize
+  \setlength{\tabcolsep}{1.5pt}
+  \begin{tabular}{@{}llccc@{}}
+    \toprule
+    \textbf{GPU} & \textbf{Arm} & $H=1$ & $H=8$ & $H=64$ \\
+    \midrule
+    RTX 4090 & \masked & 0.88 (0.66--1.39) & 1.56 (1.25--3.06) & 1.92 (1.67--3.73) \\
+     & \masked no sync & 0.91 (0.66--1.38) & 1.55 (1.27--3.05) & 1.87 (1.58--3.71) \\
+     & \keepidx & 0.43 (0.34--0.81) & 0.82 (0.50--1.02) & 0.97 (0.43--0.99) \\
+    \midrule
+    RTX 5070\,Ti & \masked & 1.09 (0.63--1.30) & 1.76 (1.54--3.07) & 2.04 (1.77--3.78) \\
+     & \masked no sync & 1.08 (0.63--1.31) & 1.74 (1.48--3.07) & 1.97 (1.67--3.77) \\
+     & \keepidx & 0.38 (0.32--0.61) & 0.80 (0.79--0.89) & 0.96 (0.93--1.01) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Removing the host synchronization makes \masked only 0--6.5\% faster at
+$H=64$, so the synchronization is not why \masked loses
+(Table~\ref{tab:idx}). \keepidx is the variant that reads only the survivors
+without a copy, and it is the fastest layout: its median time is $0.43\times$
+that of \compact after one step on the RTX~4090 ($0.38\times$ on the
+RTX~5070\,Ti) and it stays below \compact's at every sampled horizon in the
+median, converging to $0.97\times$ and $0.96\times$ at $H=64$, where both read
+the same bytes and the one-off copy has amortized. On the RTX~5070\,Ti its
+paired CIs put it ahead of \compact on all 12 traces for $H\le 32$ and on 11
+of 12 at $H=64$; on the RTX~4090 we compare medians only. So a layout that
+reads only the survivors wins, but the copy is not needed when the
+backend accepts token-level page tables. With 16-token pages, \compact beats
+\masked from $H=8$; with a token-level index, keeping in place is at least as
+fast as copying and avoids the copy's memory peak. We did not measure
+\keepidx's peak memory; by construction it allocates no temporary copy, and it
+frees memory only with a token-level allocator.
+
+\subsection{End-to-End Decode}
+\label{sec:eval:e2e}
+
+To check that the layout result survives a whole model, we ran real Qwen3-8B
+decoding on the RTX~4090. A chunked Hugging Face prefill (SDPA, 2K-token
+chunks) of $L$ WikiText-103 test tokens per sequence fills a paged pool with
+the post-RoPE K/V of all 36 layers ($P=16$). Eviction happens once, with SnapKV
+survivors chosen per layer and sequence by the rule of
+\S\ref{sec:method:overview}, and $H$ decode steps follow. Three arms start from
+the same pool: \compact (per-layer gather into fresh pages, source pool
+released), \masked (pool kept, one shared \texttt{plan} per step with each
+layer's packed mask) and a dense reference with no eviction. Each step runs all
+36 real layers (norms, QKV projections, query/key normalization, RoPE, cache
+append, FlashInfer FA2, output projection, MLP), the final norm, the LM head
+and a greedy argmax read back to the host. Teacher forcing with the true next
+corpus token keeps both arms on the same work. The timed span is the eviction
+plus $H$ steps, median of 10 paired repeats with a relative interquartile
+range of at most 0.24\%.
+
+\begin{table}[t]
+  \caption{End-to-end Qwen3-8B on the RTX~4090: whole-run time ratio
+    $T(\masked)/T(\compact)$, median of 10 paired repeats. Above 1, \compact is
+    faster.}
+  \label{tab:e2e}
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}lrrrrrr@{}}
+    \toprule
+     & \multicolumn{3}{c}{$r=25\%$} & \multicolumn{3}{c}{$r=50\%$} \\
+    \cmidrule(lr){2-4}\cmidrule(l){5-7}
+    \textbf{Cell} & $H=1$ & $H=8$ & $H=64$ & $H=1$ & $H=8$ & $H=64$ \\
+    \midrule
+    8K, $B=1$ & 1.015 & 1.046 & 1.048 & 0.972 & 1.025 & 1.031 \\
+    8K, $B=4$ & 1.051 & 1.151 & 1.164 & 0.918 & 1.077 & 1.103 \\
+    32K, $B=1$ & 1.064 & 1.166 & 1.181 & 0.914 & 1.083 & 1.111 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Table~\ref{tab:e2e} shows that \compact is faster than \masked from $H=1$ at
+$r=25\%$ and from $H=2$ at $r=50\%$, and by $1.03$--$1.18\times$ at $H=64$. Its
+one-off copy costs 0.7--5.4\,ms and 0.3--2.3\,GiB of temporary memory. A
+\masked step costs the same as a step without eviction (within 0.4\%). Per
+step, the whole model takes 20.9, 22.0 and 21.9\,ms for \compact, \masked and no
+eviction at 8K, $B=1$, and 21.9, 25.9 and 25.9\,ms at 32K, $B=1$ ($r=25\%$). The
+gain is far below the replay's $1.66$--$3.73\times$ because the 36 layers'
+projections, MLP and LM head are common to both arms; it sits at the low end of
+the $1.04$--$1.90\times$ (median 1.21) that adding the measured non-attention
+step of 20.5 and 22.4\,ms ($B=1$, $B=4$) to the replayed attention
+projects at $H=64$.
+
+For correctness, our decode loop matches Hugging Face's own cache decode at step
+0 (maximum logit difference 0.13--0.25, same argmax). \compact and \masked pick
+the same greedy token on 97--100\% of steps with next-token negative
+log-likelihoods within 0.01. Their maximum logit difference is 0.5--1.0, except
+one step at 3.5 in 8K, $B=1$, $r=50\%$; it comes from bfloat16 rounding that
+builds up in the cache over the steps, not from a layout bug. The run does not
+cover 64K contexts, or 32K at $B=4$, which do not fit next to the 8B weights in
+24\,GiB, and it uses an eager PyTorch loop without CUDA graphs, where a tuned
+engine's smaller non-attention step would make the gain larger. It does not
+include \keepidx.
+
 \subsection{Cross-GPU Adaptation (H2)}
 \label{sec:eval:h2}
 
@@ -310,13 +422,13 @@ retention and between 2.1 and 5.9 at 50\% across the 16 dev regimes; the
 lower ends match the bandwidth-only $H_{\mathrm{bw}}$ of
 \S\ref{sec:problem:cost}. The latest break-even is 5.9 steps, so removing the mask costs alone would not reverse the crossover.
 
-\paragraph{Keeping without a mask.}
-When survivors fill whole pages, as in our clustered traces, dropping the
-empty pages from the page table, as PagedEviction~\cite{chittyvenkata2025pagedeviction}
-does, compacts without moving any payload; if it costs what \compact costs minus its gather, it would beat \masked by at least $1.42\times$ at every horizon
-of all 12 clustered traces, and cut 39--67\% of
-\compact's time at $H=1$ and 2.5--4.4\% at $H=64$. Scattered survivors leave at most 1.1\% of
-pages empty, and we did not record the page occupancy of the real traces.
+\paragraph{Page-level remapping.}
+Dropping empty pages from the page table, as
+PagedEviction~\cite{chittyvenkata2025pagedeviction} does, compacts without
+moving any payload but needs survivors that fill whole pages, as in our
+clustered traces. Scattered survivors leave at most 1.1\% of pages empty, and
+we did not record the page occupancy of the real traces. \keepidx
+(\S\ref{sec:eval:idx}) needs no such alignment.
 
 \paragraph{Scope.}
 Our results cover one backend version, one eviction per trace with a known

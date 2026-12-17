@@ -14,7 +14,7 @@ mao2026triattention,su2026longflow,li2026confkv,chittyvenkata2025pagedeviction}.
 
 Eviction policies decide \emph{which} tokens survive. A separate question
 follows each eviction event and has received much less study: how
-should the runtime \emph{store} the survivors? There are two numerically
+should the runtime \emph{store} the survivors? There are three numerically
 equivalent options. A runtime can \emph{copy} the surviving K/V
 vectors into dense, contiguous pages (\compact). This frees the old pages and
 makes every later attention step scan only the survivors, but it pays for a
@@ -22,7 +22,10 @@ gather, briefly holds the old and new caches together, and may need scratch
 space when destination pages are not contiguous. Alternatively, it can \emph{keep} the survivors in their original
 slots and mask the evicted slots before the softmax (\masked). This avoids
 the copy and the memory spike, but frees no physical page and makes every
-later step scan, and mask, the full original span. Existing systems take one
+later step scan, and mask, the full original span. A third option
+(\keepidx) also keeps the survivors in place but changes how attention reads
+them: with a page size of 1, a token-level index lists exactly the surviving
+slots, so no mask and no copy are needed. Existing systems take one
 side of this trade-off as a design constant. DiffKV~\cite{zhang2025diffkv},
 KV-Compress~\cite{rehg2024kvcompress} and Conf-KV~\cite{li2026confkv} always
 compact, and the TriAttention integration in
@@ -38,19 +41,24 @@ Qwen3-8B we derive a budget of 0.194\,GiB of KV memory per layer
 A 32K-token request with 50\% retention needs 0.127\,GiB in place, while compaction peaks at 0.190\,GiB, only 4\,MiB under the budget
 (\S\ref{sec:eval:mem}).
 
-This paper studies the copy-or-keep decision in isolation. We fix the
+This paper studies the copy-or-keep decision in isolation. In its first
+version, the paper compared only \compact and \masked; the reviews asked
+whether the mask is a fair ``keep'', and measuring \keepidx changed the
+main conclusion (\S\ref{sec:eval:idx}). We fix the
 eviction policy and hold the inputs to the decision identical across both
 layouts: the surviving token identities, their order, their original logical
 positions (keys are \emph{not} re-rotated~\cite{su2021roformer}), the
 queries, and the append schedule. Any difference between the two arms is
 therefore a cost of physical layout and execution: both compute the same
-attention up to floating-point rounding. We ask two questions.
+attention up to floating-point rounding. We ask three questions.
 \textbf{(Q1)} For identical survivors, in which regimes of context length,
 batch size, retention, hole pattern and reuse horizon $H$ does compaction
 beat masked in-place execution in total maintenance-plus-attention time, and
 when does a peak-memory budget rule compaction out?
 \textbf{(Q2)} Can a cost model fitted on one commodity GPU be moved to a
 different GPU with a small, fixed calibration budget, and still choose the better feasible layout after paying its full calibration cost?
+\textbf{(Q3)} Is the copy needed at all when the backend can read a
+token-level index, and does the layout result survive a full model decode?
 
 \begin{figure*}[t]
   \centering
@@ -79,10 +87,12 @@ steps after an event, by at most $1.71\times$ in median time. From $H=8$
 on, \compact is faster in all 28 synthetic and real regimes, and at $H=64$
 it is $1.66$--$3.73\times$ faster. On the RTX~3090
 and RTX~5070\,Ti, \compact is faster at $H=64$ on every held-out trace
-($1.18$--$3.70\times$ and $1.79$--$3.79\times$), also in GPU time. When
-survivors fill whole
-pages, we estimate that a third option, remapping the page table without
-copying, would beat both layouts (\S\ref{sec:eval:disc}). With a contiguous
+($1.18$--$3.70\times$ and $1.79$--$3.79\times$), also in GPU time. Keeping the survivors in place and reading them through a
+page-size-1 index, with no mask and no copy, is faster than \compact at
+short horizons (median ratio $0.43$ at $H=1$) and within 3\% of it at $H=64$
+(median $0.97$, $0.43$--$0.99$; \S\ref{sec:eval:idx}). In a real end-to-end
+Qwen3-8B decode on the RTX~4090, \compact is $1.03$--$1.18\times$ faster than
+\masked over a run of 64 steps (\S\ref{sec:eval:e2e}). With a contiguous
 allocator, the tight budget never separates the two layouts in our matrix:
 cells either fit for both or for neither. For Q2, the source model
 transfers without calibration: unadapted, it already reaches zero median
@@ -104,6 +114,10 @@ This paper makes the following contributions:
     checks nine fixtures, with two injected faults (a second rotary
     position embedding, RoPE, and a wrong GQA head mapping) that must be
     caught before any sweep (\S\ref{sec:method}).
+  \item \textbf{A keep-in-place variant and an end-to-end check.} A
+    page-size-1 \keepidx arm that needs neither a mask nor a copy, measured
+    against \compact and \masked on two GPUs, and a full 36-layer Qwen3-8B
+    decode on an RTX~4090 (\S\ref{sec:eval:idx}, \S\ref{sec:eval:e2e}).
   \item \textbf{A memory-feasible, multi-crossing cost controller} that
     compares full cumulative cost curves rather than a single break-even
     ratio and breaks ties toward lower peak memory
@@ -117,8 +131,10 @@ This paper makes the following contributions:
     measured on two identical RTX~3090s (\S\ref{sec:eval}).
 \end{itemize}
 
-All latencies are \emph{attention-replay} latencies of one layer's
-geometry, replayed 36 times per decode step; we do not measure
-serving throughput. By Amdahl's law~\cite{amdahl1967}, a replay-level gain
-is an upper bound on any full-model gain. Code, run scripts, environment
-manifests and raw results are provided as anonymized supplementary material.
+Apart from the end-to-end run of \S\ref{sec:eval:e2e}, all latencies are
+\emph{attention-replay} latencies of one layer's geometry, replayed 36 times
+per decode step; we do not measure serving throughput. By Amdahl's
+law~\cite{amdahl1967}, a replay-level gain is an upper bound on any
+full-model gain, and the end-to-end run measures how much of it remains.
+Code, run scripts, environment manifests and raw results are in the
+repository at \url{https://github.com/squarejellyfish/pp-final}.

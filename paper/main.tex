@@ -17,8 +17,8 @@
 %%   true  = 投稿版（匿名、有行號、有頁碼、不印 CCS/ACM Reference）
 %%   false = Camera-ready 最終版（錄取後使用）
 \newif\ifsubmission
-\submissiontrue
-%\submissionfalse
+%\submissiontrue
+\submissionfalse
 %% --------------------------------------------------------
 
 \ifsubmission
@@ -28,32 +28,22 @@
   %% NTU-PP-MiniConf: no venue/copyright block in the first-page footnote
   \renewcommand\footnotetextcopyrightpermission[1]{}
 \else
-  %% Camera-ready：ACM 寄來的 rights 資訊請填在下方
+  %% Camera-ready for NTU-PP-MiniConf 2026: named authors, no ACM rights block
   \documentclass[sigplan,10pt]{acmart}
+  \settopmatter{printfolios=true,printccs=false,printacmref=false}
+  \renewcommand\footnotetextcopyrightpermission[1]{}
 \fi
 
 %% ---------------- 會議資訊 ----------------
 %% 投稿時保持預設即可；錄取後依 ACM rights 確認信修改
-\acmConference[PPoPP '27]{The 32nd ACM SIGPLAN Annual Symposium on
-  Principles and Practice of Parallel Programming}{March 20--24, 2027}
-  {Salt Lake City, UT, USA}
-\acmYear{2027}
+\acmConference[NTU-PP-MiniConf '26]{NTU-PP-MiniConf 2026}{December 2026}
+  {Taipei, Taiwan}
+\acmYear{2026}
 
-\ifsubmission
-  \setcopyright{none}
-  \acmISBN{}
-  \acmDOI{}
-\else
-  %% ↓↓↓ 以下請換成 ACM rights 表單完成後提供的內容 ↓↓↓
-  \setcopyright{cc}
-  \setcctype{by}
-  \copyrightyear{2027}
-  \acmBooktitle{The 32nd ACM SIGPLAN Annual Symposium on Principles and
-    Practice of Parallel Programming (PPoPP '27), March 20--24, 2027,
-    Salt Lake City, UT, USA}
-  \acmISBN{978-x-xxxx-xxxx-x/2027/03}
-  \acmDOI{10.1145/nnnnnnn.nnnnnnn}
-\fi
+\setcopyright{none}
+\acmISBN{}
+\acmDOI{}
+
 
 %% ---------------- 常用套件 ----------------
 %% acmart 已載入 graphicx, xcolor, hyperref, amsmath 等，勿重複設定版面
@@ -100,6 +90,7 @@
 \newcommand{\Ccal}{C_{\mathrm{cal}}}
 \newcommand{\compact}{\textsf{Compact}\xspace}
 \newcommand{\masked}{\textsf{Masked}\xspace}
+\newcommand{\keepidx}{\textsf{Keep-Indexed}\xspace}
 %% TODO 標記：投稿前請確認 PDF 中已沒有紅字
 \newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
 
@@ -117,24 +108,50 @@
 %% ---------------- 作者資訊 ----------------
 %% 投稿版中 anonymous 選項會自動隱藏作者，但仍請填寫正確資訊，
 %% 錄取後切換為 camera-ready 即會顯示。
-\author{First Author}
-\orcid{0000-0000-0000-0000}
+\author{Mario Feng Wu}
 \affiliation{%
-  \institution{University Name}
-  \department{Department of Computer Science}
-  \city{City}
+  \department{Student ID: \todo{ID}}
+  \institution{National Taiwan University}
+  \city{Taipei}
   \country{Taiwan}
 }
-\email{first.author@example.edu}
+\email{mario.fengw@gmail.com}
 
-\author{Second Author}
-\orcid{0000-0000-0000-0000}
+\author{Cheng Ru Shu}
 \affiliation{%
-  \institution{University Name}
-  \city{City}
+  \department{Student ID: \todo{ID}}
+  \institution{National Taiwan University}
+  \city{Taipei}
   \country{Taiwan}
 }
-\email{second.author@example.edu}
+\email{\todo{email}}
+
+\author{Fu An Li}
+\affiliation{%
+  \department{Student ID: \todo{ID}}
+  \institution{National Taiwan University}
+  \city{Taipei}
+  \country{Taiwan}
+}
+\email{\todo{email}}
+
+\author{Dinh Dai Quan Tran}
+\affiliation{%
+  \department{Student ID: \todo{ID}}
+  \institution{National Taiwan University}
+  \city{Taipei}
+  \country{Taiwan}
+}
+\email{\todo{email}}
+
+\author{Will Chang}
+\affiliation{%
+  \department{Student ID: \todo{ID}}
+  \institution{National Taiwan University}
+  \city{Taipei}
+  \country{Taiwan}
+}
+\email{\todo{email}}
 
 %% ---------------- 摘要（100–400 字） ----------------
 \begin{abstract}
@@ -186,6 +203,8 @@ Generative AI tools were used to help draft the specification, the analysis
 scripts, the figures and parts of the text. The authors reviewed all text and
 checked every reported number against the frozen result files.
 \end{acks}
+
+\input{sections/workload}
 
 \bibliography{references}
 
