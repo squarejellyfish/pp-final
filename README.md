@@ -2,7 +2,9 @@
 
 NTU Parallel Programming MiniConf 2026, paper 35. After a KV-cache eviction, should a runtime **copy** the surviving tokens into dense pages, **keep** them in place behind an attention mask, or keep them in place and read them through a **token-level index**? This repository is the replay harness, the float64 oracle, the cost controller, the experiment scripts and the paper source.
 
-![Three layouts for the survivors of a KV-cache eviction](docs/assets/overview.svg)
+<p align="center">
+  <img src="docs/assets/overview.svg" alt="Animation: after an eviction, Compact copies the survivors, Masked scans every slot behind a mask, Keep-Indexed reads only the survivors; the bars show whole-segment time relative to Compact" width="900">
+</p>
 
 ## Findings
 
