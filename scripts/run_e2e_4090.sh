@@ -7,6 +7,8 @@
 #   3. realstep: real HF Qwen3-8B decode step at a 128-token context (~16 GB HF download; fits in 24 GB)
 #   4. project: whole-step Compact-vs-Masked gain at H=64 with each W (synthetic = upper bound,
 #      eager HF = lower bound: it over-counts launch overhead)
+#   5. e2e: real Qwen3-8B decoding (SnapKV eviction per layer, all 36 layers through FlashInfer),
+#      compact / masked / dense, 8K B=1,4 and 32K B=1, r=0.25,0.5 (~15 min; scripts/e2e_decode.py)
 # Ship <out_dir> back (results_raw/ is gitignored). Don't run other GPU jobs on the box meanwhile.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
@@ -25,3 +27,4 @@ for w in nonattn realstep; do
   python scripts/rebuttal_extras.py project "$OUT/arms" "$OUT/$w.json" 64 > "$OUT/projection_$w.csv" 2> "$OUT/projection_$w.json"
   echo "$w: $(cat "$OUT/projection_$w.json")"
 done
+echo "##### 5. e2e";      python scripts/e2e_decode.py --out-dir "$OUT/e2e" 2>&1 | grep -v -i -E "warn|layout|cutlass" | tee "$OUT/e2e.log"
