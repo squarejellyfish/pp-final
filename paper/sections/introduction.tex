@@ -83,52 +83,37 @@ both a source and a destination page table, so it stays correct for ragged
 batches, permuted pages and repeated evictions.
 
 On an RTX~4090, \masked is statistically faster only within the first two
-steps after an event, by at most $1.71\times$ in median time. From $H=8$
-on, \compact is faster in all 28 synthetic and real regimes, and at $H=64$
-it is $1.66$--$3.73\times$ faster. On the RTX~3090
-and RTX~5070\,Ti, \compact is faster at $H=64$ on every held-out trace
-($1.18$--$3.70\times$ and $1.79$--$3.79\times$), also in GPU time. Keeping the survivors in place and reading them through a
-page-size-1 index, with no mask and no copy, is faster than \compact at
-short horizons (median ratio $0.43$ at $H=1$) and within 3\% of it at $H=64$
-(median $0.97$, $0.43$--$0.99$; \S\ref{sec:eval:idx}). In a real end-to-end
-Qwen3-8B decode on the RTX~4090, \compact is $1.03$--$1.18\times$ faster than
-\masked over a run of 64 steps (\S\ref{sec:eval:e2e}). With a contiguous
-allocator, the tight budget never separates the two layouts in our matrix:
-cells either fit for both or for neither. For Q2, the source model
-transfers without calibration: unadapted, it already reaches zero median
-regret on both targets. Relative to that model, fitted adaptation (H2)
-adds no median gain and never repays its calibration on the RTX~3090.
+steps after an event, by at most $1.71\times$. From $H=8$ on, \compact is
+faster in all 28 synthetic and real regimes, and $1.66$--$3.73\times$ faster
+at $H=64$; on the RTX~3090 and RTX~5070\,Ti it is faster at $H=64$ on every
+held-out trace. Keeping the survivors in place behind a page-size-1 index,
+with no mask and no copy, is faster than \compact at short horizons and
+within 3\% of it at $H=64$ (\S\ref{sec:eval:idx}). In a real end-to-end
+Qwen3-8B decode, \compact is $1.03$--$1.18\times$ faster than \masked over 64
+steps (\S\ref{sec:eval:e2e}). With a contiguous allocator, our derived budget never separates the
+layouts, but tighter budgets do, and the controller then picks \masked. For Q2, the unadapted source model already
+reaches zero median regret on both targets, and fitted adaptation (H2) adds
+no median gain.
 
 This paper makes the following contributions:
 \begin{itemize}
-  \item \textbf{Problem isolation.} We formulate post-eviction KV layout as
-    a choice between two equivalent storage strategies for identical
-    survivors at their original positions, with a peak-memory constraint
-    and a four-coordinate addressing contract (token ID, logical position,
-    sequence slot, physical page) (\S\ref{sec:problem}).
+  \item \textbf{Problem isolation.} Post-eviction KV layout as a choice
+    between equivalent storage strategies for identical survivors at their
+    original positions, under a peak-memory constraint (\S\ref{sec:problem}).
   \item \textbf{A parallel compact/masked runtime and an independent
-    oracle.} We implement both layouts on a shared FlashInfer FA2 backend.
-    The compact path is a synchronization-free parallel gather with
-    two-stage page-table translation that reaches 98\% of the device copy
-    bandwidth. A float64 CPU oracle that shares no code with the GPU path
-    checks nine fixtures, with two injected faults (a second rotary
-    position embedding, RoPE, and a wrong GQA head mapping) that must be
-    caught before any sweep (\S\ref{sec:method}).
+    oracle.} Both layouts on a shared FlashInfer FA2 backend; a
+    synchronization-free two-stage gather at 98\% of the copy bandwidth; a
+    float64 CPU oracle with nine fixtures, including two injected faults
+    that must be caught (\S\ref{sec:method}).
   \item \textbf{A keep-in-place variant and an end-to-end check.} A
-    page-size-1 \keepidx arm that needs neither a mask nor a copy, measured
-    against \compact and \masked on two GPUs, and a full 36-layer Qwen3-8B
-    decode on an RTX~4090 (\S\ref{sec:eval:idx}, \S\ref{sec:eval:e2e}).
+    page-size-1 \keepidx arm on two GPUs and a full 36-layer Qwen3-8B decode
+    (\S\ref{sec:eval:idx}, \S\ref{sec:eval:e2e}).
   \item \textbf{A memory-feasible, multi-crossing cost controller} that
-    compares full cumulative cost curves rather than a single break-even
-    ratio and breaks ties toward lower peak memory
-    (\S\ref{sec:method:controller}).
-  \item \textbf{Two-parameter cross-GPU adaptation with charged calibration.}
-    A source model fitted on an RTX~4090 is adapted to an RTX~3090 and a
-    desktop RTX~5070\,Ti with a scale and an intercept per cost component, and evaluated by held-out regret and the replays needed to repay calibration (\S\ref{sec:method:adapt}).
-  \item \textbf{Crossover evidence and scaling.} A predeclared statistical
-    rule separates resolved crossovers from insufficient evidence on
-    synthetic and real Qwen3-8B traces, and request-sharded replay is
-    measured on two identical RTX~3090s (\S\ref{sec:eval}).
+    compares full cumulative cost curves (\S\ref{sec:method:controller}).
+  \item \textbf{Crossover evidence and scaling} on synthetic and real
+    Qwen3-8B traces, with request-sharded replay on two RTX~3090s
+    (\S\ref{sec:eval}). Cross-GPU transfer of the cost model, with
+    calibration charged, is reported as a finding (\S\ref{sec:eval:h2}).
 \end{itemize}
 
 Apart from the end-to-end run of \S\ref{sec:eval:e2e}, all latencies are

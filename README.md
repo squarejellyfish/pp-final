@@ -1,5 +1,9 @@
 <p align="center">
-  <img src="docs/assets/banner.svg" alt="Copy or Keep? Cost-aware KV-cache compaction across commodity GPUs" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/banner-light.svg">
+    <img src="docs/assets/banner-light.svg" alt="Copy or Keep? Cost-aware KV-cache compaction across commodity GPUs. After evicting 3 of 6 tokens, Copy gathers the survivors, Mask scans all six slots, and Index reads only the survivors without a copy." width="100%">
+  </picture>
 </p>
 
 NTU Parallel Programming MiniConf 2026, paper 35. After a KV-cache eviction, should a runtime **copy** the surviving tokens into dense pages, **keep** them in place behind an attention mask, or keep them in place and read them through a **token-level index**? This repository is the replay harness, the float64 oracle, the cost controller, the experiment scripts and the paper source.
@@ -13,11 +17,11 @@ Host wall time of whole segments, same survivors and positions in every arm, `Qw
 | Compact vs Masked (16-token pages) | Masked wins only within H <= 2 decode steps. Compact is faster in all 28 regimes from H = 8 and 1.66-3.73x faster at H = 64 on an RTX 4090 (1.18-3.70x on an RTX 3090, 1.79-3.79x on an RTX 5070 Ti, held-out traces). |
 | Keep-Indexed (page size 1, no mask, no copy) | 0.43x of Compact's time at H = 1 and 0.97x at H = 64 (median over 12 traces, RTX 4090); 0.38x and 0.96x on the RTX 5070 Ti. The copy is not needed when the backend reads token-level page tables. |
 | End to end, real Qwen3-8B decode (RTX 4090) | Compact is 1.03-1.18x faster than Masked over 64 steps; 64K contexts and 32K at B = 4 do not fit next to the weights. |
-| Memory budget | Compact raises the isolated peak by 24-50%, but a 0.194 GiB per-layer budget never admitted Masked while rejecting Compact (0 of 280 trace-horizon cells). |
-| Cross-GPU controller calibration | No median benefit over the unadapted source model (negative result). |
+| Memory budget | Compact raises the isolated peak by 24-50%. At the derived 0.194 GiB per-layer budget no cell fits only Masked (0 of 280), but at 0.150-0.185 GiB 20-38% of cells do, and the controller then picks Masked with no violation. |
+| Cost controller | One decision takes 0.47 ms (median, RTX 5070 Ti host). The source model transfers to other GPUs without calibration; fitted adaptation brings no median benefit (reported as a finding). |
 | Scaling | Request-sharded replay on 2x RTX 3090: 94.4% (Compact) and 98.1% (Masked) strong-scaling efficiency. |
 
-The paper is in [`paper/`](paper/) (`paper/main.pdf`); numbers are generated from the frozen results by `paper/figures/make_figures.py` and indexed in [`docs/paper-data-index.md`](docs/paper-data-index.md).
+The camera-ready paper is in [`paper/`](paper/) (`paper/main.pdf`): 10 pages of main text, with the details behind Sections 5.2-5.8 in an appendix after the references. Its numbers are generated from the frozen results by `paper/figures/make_figures.py` and indexed in [`docs/paper-data-index.md`](docs/paper-data-index.md).
 
 ## Layout
 
@@ -61,6 +65,20 @@ Never run two latency sweeps on one host at once: the harness is host-bound. `re
 ```bash
 cd paper && latexmk -pdf main.tex     # camera-ready; \submissiontrue in main.tex gives the anonymous version
 ```
+
+The committed `main.pdf` lists names only. Student IDs and emails for the OpenReview version go in an untracked `paper/authors.local.tex` (ignored by git), which `main.tex` loads when it exists.
+
+### Reviews and the camera-ready
+
+| Review point | Where the camera-ready answers it |
+| :--- | :--- |
+| Meta-review: build the paper around the page-size-1 result; add an end-to-end run | Abstract, Introduction, Sections 5.3 and 5.4, Conclusion |
+| zwvH: is Masked a fair keep? does the budget ever bind? end to end? | Section 5.3 (Masked without host sync, Keep-Indexed), 5.2 (budget sweep), 5.4, 5.8 (Compact as the safe default) |
+| rg8L: controller time, host vs device, Nsight Compute | Sections 5.5 (T_ctrl), 5.3 and 5.2, 5.7 |
+| wGj6: configurations missing from Fig. 2 | Table 7 in Appendix B (all 28 regimes) |
+| qGZe: compacting into the evicted slots | Section 5.8 and Appendix H (memory-model estimate, not measured) |
+
+The rebuttal source and the origin of each of its numbers are in [`rebuttal/`](rebuttal/).
 
 ## Design and status
 

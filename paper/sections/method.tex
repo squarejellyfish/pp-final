@@ -154,12 +154,7 @@ crossings and multiple crossings. Ties within $\epsilon$ go to the layout
 with the lower predicted peak memory. All reported results use
 $\epsilon=0$, so only exact ties fall back to memory.
 
-Three tests gate every sweep: a \emph{standard} crossing
-($\Delta M_0=0.56$\,ms, $\Delta s=0.36$\,ms/step) must give $H^\ast=1.5556$, the
-bracket $(1,2)$, and \masked once a 0.72\,GiB budget excludes \compact; a
-\emph{reverse} crossing ($-2.0$\,ms, $-0.5$\,ms/step) must give $H^\ast=4.0$ and
-break the $H=4$ tie toward \masked; and $\Delta T(1,2,3)=(+3,-7,+3)$\,ms
-must report both brackets.
+Three unit tests with known crossings gate every sweep (Appendix~\ref{app:ctrl}).
 
 \subsection{Two-Parameter Cross-GPU Adaptation}
 \label{sec:method:adapt}
@@ -174,15 +169,7 @@ scale $s_k>0$ and a launch-overhead intercept $\delta_k$ per component:
   \qquad k \in \{M_0^{c}, M_0^{m}, s^{c}, s^{m}\}.
   \label{eq:adapt}
 \end{equation}
-The four configurations are fixed in advance and placed at the corners of
-the workload space: (8K, $B{=}1$, 25\%, clustered), (64K, $B{=}4$, 50\%,
-clustered), (32K, $B{=}4$, 25\%, scattered) and (32K, $B{=}1$, 50\%,
-scattered). Before fitting, \sys checks that
-$[\hat{f}^{\,\mathrm{src}}_k(X_{\mathrm{cal}}), \mathbf{1}]$ has full column
-rank and logs its condition number. On the RTX~4090 the masked initial
-cost is a constant of about 1\,ms, so the non-negative fit zeroes every
-feature weight of $\hat{M}_0(\masked)$ and the rank check fails; for that component we pin
-$s_k=1$ and fit only $\delta_k$. All parameters are frozen before any held-out trace is opened.
+The four configurations sit at the corners of the workload space, and a rank check guards each fit (Appendix~\ref{app:h2}). All parameters are frozen before any held-out trace is opened.
 
 We compare the adapted controller against four predeclared alternatives: always
 \compact, always \masked, the unadapted source model ($\Ccal=0$), and a
@@ -221,12 +208,5 @@ match their expected tables. Second, outputs agree across layouts and with
 any oracle output to within $\mathrm{rtol}=\mathrm{atol}=2\times10^{-3}$ for
 float16 and $1.5\times10^{-2}$ for bfloat16, our primary type
 (\S\ref{sec:eval:setup} reports one real-trace exception). Third, no
-NaN or Inf appears. Nine fixtures, each run in both types, must pass before
-any sweep. They cover a hand-computed example whose output is exactly 5.0,
-the full $32/8/128$ geometry with poison values in evicted slots, permuted
-pages, partial last pages, a ragged $B=4$ batch, a zero-to-one visible-token
-transition, appends across a page boundary, and two eviction rounds after
-which each survivor keeps its ID and position while its slot and page
-differ between layouts. A ninth, negative fixture injects two faults that
-\emph{must} fail: a second rotary embedding, and a query-to-KV head mapping
-with the wrong stride ($h \bmod 8$ instead of $\lfloor h/4 \rfloor$).
+NaN or Inf appears. Nine fixtures, each run in both types, must pass before any sweep
+(Appendix~\ref{app:oracle}).
