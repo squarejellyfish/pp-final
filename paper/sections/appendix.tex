@@ -1,0 +1,248 @@
+\section{Cross-GPU Adaptation Details}
+\label{app:h2}
+
+The four configurations are fixed in advance and placed at the corners of
+the workload space: (8K, $B{=}1$, 25\%, clustered), (64K, $B{=}4$, 50\%,
+clustered), (32K, $B{=}4$, 25\%, scattered) and (32K, $B{=}1$, 50\%,
+scattered). Before fitting, \sys checks that
+$[\hat{f}^{\,\mathrm{src}}_k(X_{\mathrm{cal}}), \mathbf{1}]$ has full column
+rank and logs its condition number. On the RTX~4090 the masked initial
+cost is a constant of about 1\,ms, so the non-negative fit zeroes every
+feature weight of $\hat{M}_0(\masked)$ and the rank check fails; for that component we pin
+$s_k=1$ and fit only $\delta_k$.
+
+The source model fits the RTX~4090 dev split closely. The median relative
+error is 3.3\% for $\hat{M}_0(\compact)$, 2.4\% and 1.2\% for the two step
+components, and 13.9\% for the constant $\hat{M}_0(\masked)$. On the
+targets, the rank checks of the three two-parameter components pass with
+condition numbers of at most 35.5, and their fitted scales lie between 1.06
+and 1.27.
+
+Four of the eight synthetic held-out traces are infeasible for both layouts
+at the tight budget, so Table~\ref{tab:h2} reports H2 at
+$\Mbud=0.194$\,GiB on the other four (the three 8K traces and 32K, $B=1$,
+50\%; 28 trace--horizon cells) and at a loose 2.0\,GiB on all eight (56
+cells). The adapted controller reaches
+zero median regret everywhere, and on the RTX~5070\,Ti its worst case is
+0.07\% where the unadapted model and bandwidth rescaling reach 29.9\%.
+However, these two policies, charged 0 and a nominal 1\,s, also have zero
+median regret. On the RTX~3090 they are better than the adapted model in
+the worst case (8.7\% vs.\ 18.8\%), and adaptation never repays its
+411.5\,s of calibration (132.9\,s of latency runs with warm-up and JIT, and
+278.6\,s of memory checks that the time model does not use): its mean
+saving over the unadapted model is $-25.9$ and $-12.9\,\mu$s per replay at
+the two budgets. On the RTX~5070\,Ti it is 45.3 and $22.6\,\mu$s, so
+repaying 267.3\,s takes $5.9\times10^{6}$ and $1.2\times10^{7}$ replays,
+or $2.8\times10^{6}$ and $5.5\times10^{6}$ if only its 125.3\,s of latency
+runs count. Against always-\masked, calibration is repaid after
+1.5--13.8 thousand replays, but always-\compact already has zero median
+regret, and keeping whenever $H\le 2$ reaches 89\% worst-case regret
+(Table~\ref{tab:h2}'s starred post-hoc rule reaches 0.2--18.8\%). H2 is therefore \emph{not} supported: the unadapted model already picks the faster layout in 25 of 28
+tight-budget and 53 of 56 loose-budget cells on each target, and
+adaptation only trims the worst case on the RTX~5070\,Ti.
+
+\begin{table}[t]
+  \caption{Held-out relative regret in \% (median / maximum) on the
+    synthetic held-out traces (4 at 0.194\,GiB, 8 at 2.0\,GiB; 7 horizons
+    each). Calibration cost $\Ccal$: adapted 411.5\,s on the RTX~3090 and
+    267.3\,s on the RTX~5070\,Ti, unadapted 0\,s, bandwidth (BW) rescaling a
+    nominal 1\,s. No policy violates the budget.
+    $^{\ast}$Chosen after seeing these results.}
+  \label{tab:h2}
+  \footnotesize
+  \setlength{\tabcolsep}{2.5pt}
+  \begin{tabular}{@{}lcccc@{}}
+    \toprule
+     & \multicolumn{2}{c}{RTX 3090} & \multicolumn{2}{c}{RTX 5070\,Ti} \\
+    \cmidrule(lr){2-3}\cmidrule(l){4-5}
+    \textbf{Policy} & 0.194\,GiB & 2.0\,GiB & 0.194\,GiB & 2.0\,GiB \\
+    \midrule
+    Adapted & 0 / 18.8 & 0 / 18.8 & 0 / 0.07 & 0 / 0.07 \\
+    Unadapted source & 0 / 8.7 & 0 / 8.7 & 0 / 29.9 & 0 / 29.9 \\
+    BW rescaling & 0 / 8.7 & 0 / 8.7 & 0 / 29.9 & 0 / 29.9 \\
+    Always \compact & 0 / 33.5 & 0 / 47.8 & 0 / 43.6 & 0 / 55.8 \\
+    Always \masked & 18.6 / 85.7 & 56.1 / 270 & 64.5 / 118 & 79.9 / 279 \\
+    \masked iff $H\le 2$ & 0 / 8.7 & 0 / 88.8 & 0 / 61.2 & 0 / 89.0 \\
+    \masked iff $H=1$, $r=50\%^{\ast}$ & 0 / 18.8 & 0 / 18.8 & 0 / 0.2 & 0 / 3.8 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+
+\section{Regime Classification and Robustness}
+\label{app:robust}
+
+\begin{table}[t]
+  \caption{Classification of all 28 regimes on the RTX~4090 (pointwise
+    95\% CIs). Letter:
+    resolved crossover (X), sampled-range advantage for \compact (A),
+    partially resolved (P). Number: first $H$ at which \compact is
+    statistically faster. Superscript m: horizons at which \masked is
+    statistically faster. $\cdot$: not in the dev split.}
+  \label{tab:regimes}
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \input{figures/regimes}
+\end{table}
+
+Three checks test these statements. First, a two-sided Bonferroni
+correction over all 196 regime--horizon tests (200{,}000 resamples) keeps every \compact win from $H=8$ and 15 of the
+19 \masked wins, though 10--30 pairs resolve such small tails poorly, and a paired $t$-test with the same
+correction, which assumes roughly normal differences, keeps 13. The regime labels are
+less stable: a lost win at $H=1$ leaves a regime partially resolved, so the
+X/A/P counts become 13/7/8 and 11/5/12. Second, the four dev configurations
+with a \emph{cal} trace give, on that independently generated trace, the
+same outcome and \masked horizons, with $\Delta T(64)$ within 0.6\%. Third,
+GPU time, which sums CUDA-event spans around each component's launches
+(idle gaps included) and omits \texttt{plan}, shows the same pattern,
+except that after correction four 8K, 50\% regimes favor \compact only
+from $H=16$. Under every check, \masked wins only at $H\le 2$ and no
+crossing reverses.
+
+\section{End-to-End Step Times and Correctness}
+\label{app:e2e}
+
+Per
+step, the whole model takes 20.9, 22.0 and 21.9\,ms for \compact, \masked and no
+eviction at 8K, $B=1$, and 21.9, 25.9 and 25.9\,ms at 32K, $B=1$ ($r=25\%$). The
+gain is far below the replay's $1.66$--$3.73\times$ because the 36 layers'
+projections, MLP and LM head are common to both arms; it sits at the low end of
+the $1.04$--$1.90\times$ (median 1.21) that adding the measured non-attention
+step of 20.5 and 22.4\,ms ($B=1$, $B=4$) to the replayed attention
+projects at $H=64$.
+
+For correctness, our decode loop matches Hugging Face's own cache decode at step
+0 (maximum logit difference 0.13--0.25, same argmax). \compact and \masked pick
+the same greedy token on 97--100\% of steps with next-token negative
+log-likelihoods within 0.01. Their maximum logit difference is 0.5--1.0, except
+one step at 3.5 in 8K, $B=1$, $r=50\%$; it comes from bfloat16 rounding that
+builds up in the cache over the steps, not from a layout bug. The run does not
+cover 64K contexts, or 32K at $B=4$, which do not fit next to the 8B weights in
+24\,GiB, and it uses an eager PyTorch loop without CUDA graphs, where a tuned
+engine's smaller non-attention step would make the gain larger. It does not
+include \keepidx.
+
+\paragraph{Compacting into the evicted slots.}
+Compacting in place moves every survivor to a lower slot of its own pages,
+so a destination can overlap a source that has not been read yet. A
+synchronization-free gather must therefore stage through a temporary of
+half the survivor bytes per plane, or run ordered passes. By the memory
+model of \S\ref{sec:problem:decision}, the peak lies between the two
+layouts (32K, $B=1$, 50\%: about 0.157\,GiB vs.\ 0.127\,GiB for \masked and
+0.190\,GiB for \compact), and staging doubles the gather traffic. We did not
+implement or measure this variant.
+
+\section{Peak-Memory Margins}
+\label{app:mem}
+
+The margins are small: at
+32K, $B=1$, 50\%, \compact peaks at 0.190\,GiB against 0.127\,GiB for
+\masked, so a reserve 0.2\,GiB larger would make this cell \masked-only,
+and the tightest feasible cell (8K, $B=4$, 50\%) peaks at 0.192\,GiB. The envelope appears with a fragmented allocator: in a pilot at 32K, $B=1$,
+50\%, a scatter gather into permuted pages raised the compact peak to
+0.221\,GiB, or 0.252\,GiB with coexisting K and V temporaries, both above
+$\Mbud$, so only \masked would fit.
+
+\section{Controller Tests}
+\label{app:ctrl}
+
+Three tests gate every sweep: a \emph{standard} crossing
+($\Delta M_0=0.56$\,ms, $\Delta s=0.36$\,ms/step) must give $H^\ast=1.5556$, the
+bracket $(1,2)$, and \masked once a 0.72\,GiB budget excludes \compact; a
+\emph{reverse} crossing ($-2.0$\,ms, $-0.5$\,ms/step) must give $H^\ast=4.0$ and
+break the $H=4$ tie toward \masked; and $\Delta T(1,2,3)=(+3,-7,+3)$\,ms
+must report both brackets.
+
+\section{Multi-GPU Scaling Details}
+\label{app:scaling}
+
+Table~\ref{tab:scaling} shows request-sharded replay with one and two
+RTX~3090 GPUs. Strong scaling reaches a speedup of 1.89 for \compact and 1.96
+for \masked, efficiencies of 94.4\% and 98.1\%. Karp--Flatt serial
+fractions are 0.060 and 0.020, consistent with fixed per-rank costs
+weighing more on the shorter \compact segments (not measured separately). Weak scaling is flat (99.9\% and 100.0\%). The
+coordination cost never exceeds 1.15\,ms against segment times of
+61--720\,ms.
+
+\begin{table}[t]
+  \caption{Request-shard scaling on RTX~3090s (NVLink), 32K, $r=25\%$,
+    scattered, $H=16$; median segment time (ms) over 10 runs (interquartile range below 1\% of the median).}
+  \label{tab:scaling}
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}lrrrrrrr@{}}
+    \toprule
+     & \multicolumn{4}{c}{Strong ($B_{\mathrm{tot}}=8$)} & \multicolumn{3}{c}{Weak (2 per GPU)} \\
+    \cmidrule(lr){2-5}\cmidrule(l){6-8}
+     & $T(1)$ & $T(2)$ & $S(2)$ & $E(2)$ & $T(1)$ & $T(2)$ & $E_w(2)$ \\
+    \midrule
+    \compact & 211.2 & 111.9 & 1.89 & 94.4\% & 61.3 & 61.3 & 99.9\% \\
+    \masked & 719.6 & 366.9 & 1.96 & 98.1\% & 193.2 & 193.3 & 100.0\% \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+
+\section{Profiling Details}
+\label{app:prof}
+
+We profiled 32K, $B=4$, 25\% retention, scattered, at $H=16$ on the
+RTX~4090 with Nsight Systems. Both layouts dispatch the same kernel family,
+576 times each (16 steps $\times$ 36 layers). The attention kernel takes
+85.5\,ms in \compact and 327.8\,ms in \masked, a ratio of 3.83, close to the
+$1/r=4$ ratio of KV bytes. Per call, \compact reads 134\,MB in
+148\,$\mu$s and \masked 537\,MB in 569\,$\mu$s, 0.90 and 0.94\,TB/s against
+the RTX~4090's 1.01\,TB/s datasheet peak, consistent with memory-bound
+kernels (decimal units here). The 288 gather kernels
+per event (36 layers, 2 planes, 4 requests) take 10.7\,ms, 10.7\% of
+\compact's GPU time, and move 9.66\,GB, or 905\,GB/s, 98\% of the copy
+bandwidth in Table~\ref{tab:platforms}. Mask packing costs \masked only
+0.06\,ms of GPU time; its cost is host synchronization. Without Nsight Compute (\texttt{ncu}), these bandwidths are the bytes each kernel must move over its time.
+
+
+\section{Backend Sensitivity and Page-Level Remapping}
+\label{app:disc}
+
+\paragraph{How much of the gap is the backend?}
+Part of the cost of \masked is this FlashInfer version's blocking mask
+packing (\S\ref{sec:method:masked}), which a non-blocking path or a custom
+kernel, as in ThinKV~\cite{ramachandran2026thinkv}, would remove. The larger part, reading every original slot
+(\S\ref{sec:eval:prof}), would remain unless a kernel skips masked tiles. As a sensitivity
+analysis, we drop every mask cost and hold the
+measured index, gather and attention-kernel times fixed. The break-even
+horizon (index-plus-gather time of \compact over the per-step difference in
+attention-kernel time) then lies between 0.7 and 2.7 steps at 25\%
+retention and between 2.1 and 5.9 at 50\% across the 16 dev regimes; the
+lower ends match the bandwidth-only $H_{\mathrm{bw}}$ of
+\S\ref{sec:problem:cost}. The latest break-even is 5.9 steps, so removing the mask costs alone would not reverse the crossover.
+
+\paragraph{Page-level remapping.}
+Dropping empty pages from the page table, as
+PagedEviction~\cite{chittyvenkata2025pagedeviction} does, compacts without
+moving any payload but needs survivors that fill whole pages, as in our
+clustered traces. Scattered survivors leave at most 1.1\% of pages empty, and
+we did not record the page occupancy of the real traces. \keepidx
+(\S\ref{sec:eval:idx}) needs no such alignment.
+
+
+\section{Oracle Fixtures and Real-Trace Checks}
+\label{app:oracle}
+
+Nine fixtures, each run in both types, must pass before
+any sweep. They cover a hand-computed example whose output is exactly 5.0,
+the full $32/8/128$ geometry with poison values in evicted slots, permuted
+pages, partial last pages, a ragged $B=4$ batch, a zero-to-one visible-token
+transition, appends across a page boundary, and two eviction rounds after
+which each survivor keeps its ID and position while its slot and page
+differ between layouts. A ninth, negative fixture injects two faults that
+\emph{must} fail: a second rotary embedding, and a query-to-KV head mapping
+with the wrong stride ($h \bmod 8$ instead of $\lfloor h/4 \rfloor$).
+
+All synthetic 8K traces pass, as do 11 of the 12 real 8K oracle checks: \compact passes at layer 35, 8K,
+$r=50\%$ with a maximum error of 0.262, while \masked fails at layer 35, 8K,
+$r=25\%$ with 0.235 (\compact: 0.147); the layouts still agree with each
+other there. The layouts run different kernel templates on this sharply
+peaked deep-layer attention, consistent with template-dependent rounding;
+we did not isolate the cause. We keep the cell for timing but not
+for accuracy claims; it has no \masked win and sets none of the ranges
+below.

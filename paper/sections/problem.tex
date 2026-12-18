@@ -73,7 +73,7 @@ $A(S,t)$ is the attention time at step $t$, and $T_{\mathrm{ctrl}}$ is the
 controller's own overhead, which we neither measure nor include in any reported time.
 
 The two layouts trade these terms against each other. Ignoring tile- and
-page-level skipping (\S\ref{sec:eval:disc}), step $t$ of \compact must read
+page-level skipping (Appendix~\ref{app:disc}), step $t$ of \compact must read
 at least
 $(N^{\mathrm{kept}}+Bt)\Stok$ bytes of KV, while \masked reads
 $(N^{\mathrm{orig}}+Bt)\Stok$ bytes plus the mask. In exchange, \compact pays
