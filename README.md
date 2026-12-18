@@ -56,9 +56,25 @@ bash scripts/run_e0.sh --out-dir results_raw/E0               # gates P1-P4 and 
 bash scripts/run_sweep.sh --exp-id E1 --splits dev,held_out,cal --out-dir results_raw/E1_rtx4090
 bash scripts/analyze_h2.sh results_raw/E1_rtx4090 results_raw/E2_<gpu>
 CUDA_HOME=/usr/local/cuda-12.8 bash scripts/run_e2e_4090.sh   # end-to-end Qwen3-8B, about 1 h
+CUDA_VISIBLE_DEVICES=0,1 bash scripts/run_e3.sh "1 2" results_raw/E3   # request-shard scaling
+bash scripts/profile_nsys.sh compact 4 32768 16                # Nsight Systems profile (E4)
+bash scripts/run_rebuttal_arms.sh results_raw/R1_<gpu>_arms    # Masked no-sync and Keep-Indexed arms
 ```
 
 Never run two latency sweeps on one host at once: the harness is host-bound. `results_raw/` and `traces_generated/` are gitignored; the frozen result files are shared out of band.
+
+## Hardware and environment
+
+| GPU | Memory | Host CPU | Driver | Used for |
+| :--- | :--- | :--- | :--- | :--- |
+| RTX 4090 (sm_89), local | 24 GiB | Intel Core i9-14900 | 595.91.07 | E1 reference and real-trace sweeps, E4 profiling, end-to-end Qwen3-8B run, Keep-Indexed arms |
+| RTX 3090 (sm_86), rented | 24 GiB | AMD Threadripper PRO 3945WX | 595.71.05 | E2 cross-GPU target |
+| 2x RTX 3090 (sm_86, NVLink), rented | 2x 24 GiB | AMD Threadripper PRO 3945WX | 595.71.05 | E3 multi-GPU scaling |
+| RTX 5070 Ti (sm_120), desktop | 16 GiB | not recorded | 610.43.02 | E2 cross-GPU target, rebuttal arms, controller timing |
+
+A rented RTX 4090 ran only the E0 correctness fixtures.
+
+Software on every GPU host: Linux x86_64 (the RTX 4090 host: kernel 7.0, glibc 2.35), Python 3.10, CUDA toolkit 12.8, PyTorch 2.11.0+cu128, FlashInfer 0.7.5.post1, NumPy 2.2.6, SciPy 1.15.3, and transformers 5.20.2 for the end-to-end run. The versions are pinned in [`requirements-gpu.txt`](requirements-gpu.txt) and installed by `scripts/setup_env.sh`; install torch from the cu128 index, because `flashinfer-python` alone pulls a CUDA 13 torch wheel. The CPU-only parts need Python 3 and [`requirements-cpu.txt`](requirements-cpu.txt). Every run writes an `env_manifest.json` next to its results with the GPU, driver, CUDA and library versions it saw.
 
 ## Paper
 
