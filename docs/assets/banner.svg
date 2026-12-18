@@ -1,23 +1,45 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 300" width="1280" height="300" role="img" aria-label="Copy or Keep? Cost-aware KV-cache compaction across commodity GPUs">
-<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4169E1"/><stop offset="1" stop-color="#1B2A5E"/></linearGradient></defs>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 300" width="1280" height="300" role="img" aria-label="Copy or Keep? Cost-aware KV-cache compaction across commodity GPUs. After evicting 3 of 6 tokens, Copy gathers the 3 survivors into a fresh page, Mask keeps all 6 slots and scans them, and Index keeps the survivors in place and reads only them through a page-size-1 index.">
 <style>
-text{font-family:Inter,'Segoe UI',Helvetica,Arial,sans-serif}
-.t{font-size:78px;font-weight:800;fill:#F5F5F0;letter-spacing:-1px}
-.k{fill:#9BAFE9}
-.s{font-size:27px;fill:#DDE4FA}
-.c{font-size:19px;fill:#F5F5F0;opacity:.85}
-.dead{animation:dead 6s ease-in-out infinite}
-@keyframes dead{0%,25%{fill:#F5F5F0;opacity:1}45%,85%{fill:#9BAFE9;opacity:.35}100%{fill:#F5F5F0;opacity:1}}
+text{font-family:Georgia,'Times New Roman',serif;fill:#1C1C1C}
+.t{font-size:76px;font-weight:600}
+.k{fill:#7A2331;font-style:italic}
+.s{font-size:25px;fill:#555555}
+.c{font-family:'Segoe UI',Helvetica,Arial,sans-serif;font-size:17px;fill:#555555}
+.h{font-family:'Segoe UI',Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;letter-spacing:2px;fill:#7A2331}
+.l{font-family:'Segoe UI',Helvetica,Arial,sans-serif;font-size:19px;font-weight:600}
+.n{font-family:'Segoe UI',Helvetica,Arial,sans-serif;font-size:16px;fill:#555555}
+.on{fill:#7A2331}
+.scan{fill:#D6D4CE}
+.skip{fill:#FFFFFF;stroke:#BDBBB5;stroke-width:2;stroke-dasharray:4 3}
 </style>
-<rect width="1280" height="300" rx="18" fill="url(#g)"/>
-<text x="64" y="132" class="t">Copy or <tspan class="k">Keep</tspan>?</text>
-<text x="66" y="184" class="s">Cost-aware KV-cache compaction across commodity GPUs</text>
-<text x="66" y="248" class="c">NTU Parallel Programming MiniConf 2026   ·   Qwen3-8B   ·   FlashInfer   ·   RTX 4090 / 3090 / 5070 Ti</text>
-<rect x="858" y="96" width="48" height="48" rx="8" fill="#F5F5F0"/>
-<rect class="dead" x="916" y="96" width="48" height="48" rx="8" fill="#F5F5F0"/>
-<rect x="974" y="96" width="48" height="48" rx="8" fill="#F5F5F0"/>
-<rect class="dead" x="1032" y="96" width="48" height="48" rx="8" fill="#F5F5F0"/>
-<rect class="dead" x="1090" y="96" width="48" height="48" rx="8" fill="#F5F5F0"/>
-<rect x="1148" y="96" width="48" height="48" rx="8" fill="#F5F5F0"/>
-<text x="858" y="184" class="c">evict 3 of 6: copy the survivors, or keep them?</text>
+<rect x="1" y="1" width="1278" height="298" rx="16" fill="#FFFFFF" stroke="#D6D4CE" stroke-width="2"/>
+<rect x="64" y="48" width="72" height="3" fill="#7A2331"/>
+<text x="62" y="138" class="t">Copy or <tspan class="k">Keep</tspan>?</text>
+<text x="64" y="186" class="s">Cost-aware KV-cache compaction across commodity GPUs</text>
+<text x="64" y="262" class="c">NTU Parallel Programming MiniConf 2026  ·  Qwen3-8B  ·  FlashInfer FA2  ·  RTX 4090 / 3090 / 5070 Ti</text>
+
+<text x="836" y="62" class="h">AFTER EVICTING 3 OF 6 TOKENS</text>
+<text x="836" y="104" class="l">Copy</text>
+<rect x="920" y="82" width="28" height="28" rx="5" class="on"/>
+<rect x="954" y="82" width="28" height="28" rx="5" class="on"/>
+<rect x="988" y="82" width="28" height="28" rx="5" class="on"/>
+<text x="1128" y="102" class="n">reads 3, copies 3</text>
+
+<text x="836" y="156" class="l">Mask</text>
+<rect x="920" y="134" width="28" height="28" rx="5" class="on"/>
+<rect x="954" y="134" width="28" height="28" rx="5" class="scan"/>
+<rect x="988" y="134" width="28" height="28" rx="5" class="on"/>
+<rect x="1022" y="134" width="28" height="28" rx="5" class="scan"/>
+<rect x="1056" y="134" width="28" height="28" rx="5" class="scan"/>
+<rect x="1090" y="134" width="28" height="28" rx="5" class="on"/>
+<text x="1128" y="154" class="n">scans all 6</text>
+
+<text x="836" y="208" class="l">Index</text>
+<rect x="920" y="186" width="28" height="28" rx="5" class="on"/>
+<rect x="955" y="187" width="26" height="26" rx="5" class="skip"/>
+<rect x="988" y="186" width="28" height="28" rx="5" class="on"/>
+<rect x="1023" y="187" width="26" height="26" rx="5" class="skip"/>
+<rect x="1057" y="187" width="26" height="26" rx="5" class="skip"/>
+<rect x="1090" y="186" width="28" height="28" rx="5" class="on"/>
+<text x="1128" y="206" class="n">reads 3, no copy</text>
 </svg>
