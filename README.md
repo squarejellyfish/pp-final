@@ -65,5 +65,3 @@ cd paper && latexmk -pdf main.tex     # camera-ready; \submissiontrue in main.te
 ## Design and status
 
 [`docs/architecture-spec-v1.2.md`](docs/architecture-spec-v1.2.md) (contracts and statistics), [`docs/impl-a-runtime.md`](docs/impl-a-runtime.md) (GPU runtime, findings F1-F12), [`docs/impl-b.md`](docs/impl-b.md) (oracle, traces, controller), [`docs/e2-rtx3090-runbook.md`](docs/e2-rtx3090-runbook.md) and [`docs/e3-rtx3090-runbook.md`](docs/e3-rtx3090-runbook.md). Experiments E0-E4 were run on a local RTX 4090, a desktop RTX 5070 Ti and rented RTX 4090 and RTX 3090 hosts.
-
-Generative AI tools helped draft the specification, the analysis scripts, the figures and parts of the text; the authors reviewed all text and checked every reported number against the frozen result files.
