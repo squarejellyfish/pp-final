@@ -1,18 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 300" width="1280" height="300" role="img" aria-label="Copy or Keep? Cost-aware KV-cache compaction across commodity GPUs. After evicting 3 of 6 tokens, Copy gathers the 3 survivors into a fresh page, Mask keeps all 6 slots and scans them, and Index keeps the survivors in place and reads only them through a page-size-1 index.">
 <style>
-text{font-family:Georgia,'Times New Roman',serif;fill:#1C1C1C}
+text{font-family:Georgia,'Times New Roman',serif;fill:#1F2328}
 .t{font-size:76px;font-weight:600}
 .k{fill:#7A2331;font-style:italic}
-.s{font-size:25px;fill:#555555}
-.c{font-family:'Segoe UI',Helvetica,Arial,sans-serif;font-size:17px;fill:#555555}
+.s{font-size:25px;fill:#59636E}
+.c{font-family:'Segoe UI',Helvetica,Arial,sans-serif;font-size:17px;fill:#59636E}
 .h{font-family:'Segoe UI',Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;letter-spacing:2px;fill:#7A2331}
 .l{font-family:'Segoe UI',Helvetica,Arial,sans-serif;font-size:19px;font-weight:600}
-.n{font-family:'Segoe UI',Helvetica,Arial,sans-serif;font-size:16px;fill:#555555}
+.n{font-family:'Segoe UI',Helvetica,Arial,sans-serif;font-size:16px;fill:#59636E}
 .on{fill:#7A2331}
-.scan{fill:#D6D4CE}
-.skip{fill:#FFFFFF;stroke:#BDBBB5;stroke-width:2;stroke-dasharray:4 3}
+.scan{fill:#D1D9E0}
+.skip{fill:none;stroke:#818B98;stroke-width:2;stroke-dasharray:4 3}
 </style>
-<rect x="1" y="1" width="1278" height="298" rx="16" fill="#FFFFFF" stroke="#D6D4CE" stroke-width="2"/>
 <rect x="64" y="48" width="72" height="3" fill="#7A2331"/>
 <text x="62" y="138" class="t">Copy or <tspan class="k">Keep</tspan>?</text>
 <text x="64" y="186" class="s">Cost-aware KV-cache compaction across commodity GPUs</text>

@@ -1,5 +1,9 @@
 <p align="center">
-  <img src="docs/assets/banner.svg" alt="Copy or Keep? Cost-aware KV-cache compaction across commodity GPUs" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/banner-light.svg">
+    <img src="docs/assets/banner-light.svg" alt="Copy or Keep? Cost-aware KV-cache compaction across commodity GPUs. After evicting 3 of 6 tokens, Copy gathers the survivors, Mask scans all six slots, and Index reads only the survivors without a copy." width="100%">
+  </picture>
 </p>
 
 NTU Parallel Programming MiniConf 2026, paper 35. After a KV-cache eviction, should a runtime **copy** the surviving tokens into dense pages, **keep** them in place behind an attention mask, or keep them in place and read them through a **token-level index**? This repository is the replay harness, the float64 oracle, the cost controller, the experiment scripts and the paper source.
